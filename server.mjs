@@ -21,6 +21,8 @@
 //   PI_GUI_PORT       default 4747
 //   PI_GUI_ALLOWED_HOSTS  comma-separated extra hostnames accepted in the Host and Origin
 //                     checks (e.g. pi.example.com behind a reverse proxy); loopback always is
+//   PI_GUI_SSE_KEEPALIVE_MS  interval of the ": keepalive" comment on event streams, so idle
+//                     proxies don't drop them (default 25000; 0 disables)
 //   PI_GUI_CWD        working directory for the initial session (default: $PWD)
 //   PI_BIN            pi executable (default: "pi")
 //   PI_GUI_NOTIFY=0   disable native notifications (macOS / Linux)
@@ -47,6 +49,10 @@ import { randomUUID } from "node:crypto";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PI_GUI_PORT || 4747);
+const SSE_KEEPALIVE_MS = (() => {
+  const n = Number(process.env.PI_GUI_SSE_KEEPALIVE_MS ?? 25000);
+  return Number.isFinite(n) && n >= 0 ? n : 25000;
+})();
 const HOST = (process.env.PI_GUI_HOST || "").trim() || "127.0.0.1";
 const DEFAULT_CWD = process.env.PI_GUI_CWD || process.cwd();
 const PI_BIN = process.env.PI_BIN || "pi";
@@ -544,8 +550,11 @@ const server = http.createServer(async (req, res) => {
       });
       res.write("retry: 2000\n\n");
       sess.clients.add(res);
-      const keep = setInterval(() => { try { res.write(": ping\n\n"); } catch {} }, 25000);
-      req.on("close", () => { sess.clients.delete(res); clearInterval(keep); });
+      // comment line: ignored by EventSource, but keeps idle-timeout proxies from cutting the stream
+      const keep = SSE_KEEPALIVE_MS > 0 ? setInterval(() => { try { res.write(": keepalive\n\n"); } catch {} }, SSE_KEEPALIVE_MS) : null;
+      const done = () => { sess.clients.delete(res); if (keep) clearInterval(keep); };
+      req.on("close", done); // client went away
+      res.on("close", done); // we ended it (session closed, shutdown)
       return;
     }
 
