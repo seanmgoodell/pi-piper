@@ -199,6 +199,12 @@ volumes:
 | `/home/pi` | pi's login, model settings and conversations (`~/.pi/agent`), and pi-piper's own state (`~/.local/state/pi-piper`: open tabs and recent projects) |
 | `/workspace` | the projects the agent works on (the default folder for new tabs) |
 
+Keep the published host port the same as the container's (4747): the loopback
+names are only accepted with pi-piper's own port, so `localhost:8080` mapped to
+4747 answers `403 bad host`. To use another port, either change both sides
+(`PI_GUI_PORT=8080` with `127.0.0.1:8080:8080`) or add
+`PI_GUI_ALLOWED_HOSTS=localhost,127.0.0.1`.
+
 The container runs as the unprivileged user `pi` (uid/gid 1000); bind mounts
 need to be writable by that id. The image also carries git, ssh, python3,
 curl, jq and ripgrep for the agent's tools.
