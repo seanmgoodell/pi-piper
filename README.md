@@ -29,7 +29,10 @@ Environment:
 
 | Var | Default | Meaning |
 | --- | --- | --- |
-| `PI_GUI_PORT` | `4747` | listen port (127.0.0.1 only) |
+| `PI_GUI_HOST` | `127.0.0.1` | listen address. Anything but loopback prints a warning: there is no authentication (see [Run in a container](#run-in-a-container)) |
+| `PI_GUI_PORT` | `4747` | listen port |
+| `PI_GUI_ALLOWED_HOSTS` | none | comma-separated hostnames accepted in the `Host` and `Origin` checks besides loopback, e.g. `pi.example.com`. Case-insensitive; a name without a port matches any port, `name:port` matches exactly; put IPv6 literals in brackets |
+| `PI_GUI_SSE_KEEPALIVE_MS` | `25000` | interval of the `: keepalive` comment on each event stream, so proxies with idle timeouts keep it open; `0` disables |
 | `PI_GUI_CWD` | `$PWD` | working dir for the initial session |
 | `PI_BIN` | `pi` | pi executable |
 | `PI_GUI_NOTIFY` | on (macOS & Linux) | `0` to disable native notifications (osascript / notify-send) |
@@ -166,6 +169,71 @@ netstat -ano | findstr :4747
 taskkill /PID <pid> /F
 ```
 
+## Run in a container
+
+> **Warning: pi-piper has no built-in authentication.** Bash mode and the
+> agent's tools give a shell, with the container's permissions, to anyone who
+> can reach the port. Publish it on loopback only, and put a reverse proxy that
+> terminates TLS and authenticates users in front of it.
+
+Build the image (pi is installed from npm at a pinned version; override it
+with `--build-arg PI_VERSION=<version>`):
+
+```sh
+docker build -t pi-piper .
+```
+
+[`compose.example.yml`](compose.example.yml) is a ready-made service: copy it
+to `compose.yml`, adjust, and start it.
+
+```sh
+cp compose.example.yml compose.yml
+docker compose up -d
+```
+
+It publishes `127.0.0.1:4747`, restarts unless stopped, and mounts two named
+volumes:
+
+| Path in the container | What lives there |
+| --- | --- |
+| `/home/pi` | pi's login, model settings and conversations (`~/.pi/agent`), and pi-piper's own state (`~/.local/state/pi-piper`: open tabs and recent projects) |
+| `/workspace` | the projects the agent works on (the default folder for new tabs) |
+
+The container runs as the unprivileged user `pi` (uid/gid 1000); bind mounts
+need to be writable by that id. The image also carries git, ssh, python3,
+curl, jq and ripgrep for the agent's tools.
+
+First start: sign pi in to your model provider once. It is stored in the
+`/home/pi` volume, so it survives restarts and image updates.
+
+```sh
+docker exec -it <container> pi     # then type /login
+```
+
+**Resuming.** On shutdown (`docker stop` sends SIGTERM) pi-piper stops its pi
+processes but keeps `sessions.json`. On the next start every tab comes back
+with the same folder and name, and pi resumes its conversation
+(`--session <file>`), as long as `/home/pi` is the same volume.
+
+### Behind a reverse proxy
+
+pi-piper only answers requests addressed to loopback names unless told
+otherwise. List the hostname your proxy serves it under, and pi-piper accepts
+it in both the `Host` and the `Origin` check:
+
+```yaml
+    environment:
+      PI_GUI_ALLOWED_HOSTS: pi.example.com
+```
+
+Point the proxy at `127.0.0.1:4747` (or the container's address on a shared
+Docker network), pass the `Host` header through unchanged, and switch off
+response buffering for `/api/events`, which is a long-lived event stream.
+`PI_GUI_SSE_KEEPALIVE_MS` keeps that stream from tripping a proxy's idle
+timeout. Require authentication at the proxy for every path.
+
+The image's `HEALTHCHECK` calls `/healthz`.
+
 ## Features
 
 ### Multiple parallel sessions (tabs)
@@ -240,6 +308,7 @@ finishes or pi exits (`PI_GUI_NOTIFY=0` off). Not available on Windows.
 | Method & path | Purpose |
 | --- | --- |
 | `GET /` | the UI (index.html) |
+| `GET /healthz` | liveness probe: `{ ok, version, sessions }` (the `Host` check still applies) |
 | `GET /api/info` | `{ sessions, maxSessions, home, version }` |
 | `GET /api/sessions` | list sessions `{sid, cwd, name, running, pid}` |
 | `POST /api/sessions` `{cwd?, name?}` | create a session (409 at the limit) |
@@ -287,9 +356,11 @@ git tag -a v0.1.2 -m "pi-piper v0.1.2" && git push origin main v0.1.2
 ```
 
 ## Notes
-- Local-only: binds `127.0.0.1`, rejects non-loopback `Host` headers
-  (DNS-rebinding mitigation) and cross-site browser requests (CSRF), serves the
-  UI with a strict Content-Security-Policy. No auth — don't port-forward it.
+- Local-first: binds `127.0.0.1` by default, rejects `Host` headers that are
+  neither loopback nor in `PI_GUI_ALLOWED_HOSTS` (DNS-rebinding mitigation) and
+  cross-site browser requests (CSRF), serves the UI with a strict
+  Content-Security-Policy. No auth — don't port-forward it; if you expose it, do
+  so only behind an authenticating reverse proxy.
 - Model/thinking-level selectors are per-session; switching tabs updates them
   to that session's state.
 - The UI has no CDN dependencies — works fully offline.
