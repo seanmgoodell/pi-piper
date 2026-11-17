@@ -243,6 +243,32 @@ async function main() {
     await Z.stop();
   }
 
+  // ---- graceful shutdown: SIGTERM (what `docker stop` sends) keeps sessions resumable ----
+  {
+    const G = await startExtra(PORT + 5);
+    await req("POST", "/api/sessions", { port: G.port, body: { cwd: tmp, name: "second" } });
+    const listed = () => { try { return JSON.parse(readFileSync(join(G.dir, "sessions.json"), "utf8")); } catch { return []; } };
+    // sessionFile is learned asynchronously (get_state), so wait until both entries have it
+    await sleepUntil(() => listed().length === 2 && listed().every((e) => e.sessionFile), 5000);
+    const pids = ((await G.get("/api/sessions")).json ?? []).map((x) => x.pid);
+    pids.forEach((pid) => childPids.add(pid));
+    const t0 = Date.now();
+    G.proc.kill("SIGTERM");
+    await sleepUntil(() => G.proc.exitCode !== null, 8000);
+    const took = Date.now() - t0;
+    check("shutdown: SIGTERM exits 0 in under 5 s", G.proc.exitCode === 0 && took < 5000, `code=${G.proc.exitCode} took=${took}ms`);
+    const children = pids.map((pid) => { try { process.kill(pid, 0); return true; } catch { return false; } });
+    check("shutdown: every pi child was stopped", pids.length === 2 && children.every((a) => !a), JSON.stringify({ pids, children }));
+    const saved = listed();
+    check("shutdown: sessions.json still lists the open sessions with their sessionFile", saved.length === 2 && saved.every((e) => e.sessionFile === stubSessionFile) && saved.some((e) => e.name === "second"), JSON.stringify(saved));
+    const G2 = await startExtra(PORT + 5, { PI_GUI_STATE_DIR: G.dir });
+    const back = G2.up ? ((await G2.get("/api/sessions")).json ?? []) : [];
+    back.forEach((x) => childPids.add(x.pid));
+    const entriesG = stubLogEntries(stubLog);
+    check("shutdown: restart restores both sessions with --session <file>", back.length === 2 && back.every((x) => entriesG.some((e) => e.pid === x.pid && e.event === `argv --mode rpc --session ${stubSessionFile}`)), JSON.stringify(back.map((x) => x.pid)));
+    await G2.stop();
+  }
+
   // ---- second instance on a busy port: clear error, exit 1, no pi spawned ----
   const startsBefore = stubLogEntries(stubLog).filter((e) => e.event === "start").length;
   const dup = spawnSync("node", [join(ROOT, "server.mjs")], { env: serverEnv(), encoding: "utf8", timeout: 10000 });
