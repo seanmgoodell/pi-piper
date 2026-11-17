@@ -81,6 +81,21 @@ function openSse(sid) {
   });
 }
 
+// Raw text of an SSE stream (comment lines included), for checking keepalives.
+function openSseRaw(port, sid) {
+  return new Promise((resolve_, reject) => {
+    const st = { text: "" };
+    const r = http.request({ host: "127.0.0.1", port, path: `/api/events?sid=${sid}` }, (res) => {
+      res.setEncoding("utf8");
+      res.on("data", (c) => (st.text += c));
+      st.close = () => r.destroy();
+      resolve_(st);
+    });
+    r.on("error", reject);
+    r.end();
+  });
+}
+
 function stubLogEntries(logPath) {
   if (!existsSync(logPath)) return [];
   return readFileSync(logPath, "utf8").split("\n").filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return null; } }).filter(Boolean);
@@ -208,6 +223,25 @@ async function main() {
   const postOrigin = await X.get("/api/sessions", { host: "pi.example.com", headers: { Origin: "https://pi.example.com" } });
   check("allowed hosts: allowed Origin passes the CSRF check on /api", postOrigin.status === 200, `got ${postOrigin.status}`);
   await X.stop();
+
+  // ---- SSE keepalive: comment lines so idle proxies keep the stream open ----
+  {
+    const count = (st) => (st.text.match(/^: keepalive$/gm) || []).length;
+    const K = await startExtra(PORT + 3, { PI_GUI_SSE_KEEPALIVE_MS: "200" });
+    const ks = (await K.get("/api/sessions")).json?.[0];
+    const kStream = ks ? await openSseRaw(K.port, ks.sid) : { text: "", close() {} };
+    await sleep(900);
+    check("sse keepalive: ': keepalive' comment arrives at the configured interval", count(kStream) >= 2, JSON.stringify(kStream.text));
+    kStream.close();
+    await K.stop();
+    const Z = await startExtra(PORT + 4, { PI_GUI_SSE_KEEPALIVE_MS: "0" });
+    const zs = (await Z.get("/api/sessions")).json?.[0];
+    const zStream = zs ? await openSseRaw(Z.port, zs.sid) : { text: "", close() {} };
+    await sleep(900);
+    check("sse keepalive: 0 disables it (stream stays open, no comments)", zs && zStream.text.includes("retry: 2000") && count(zStream) === 0, JSON.stringify(zStream.text));
+    zStream.close();
+    await Z.stop();
+  }
 
   // ---- second instance on a busy port: clear error, exit 1, no pi spawned ----
   const startsBefore = stubLogEntries(stubLog).filter((e) => e.event === "start").length;
