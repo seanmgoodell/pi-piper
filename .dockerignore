@@ -1,0 +1,7 @@
+# Only package.json, server.mjs, index.html and assets/ go into the image
+# (see the Dockerfile); keep everything else out of the build context.
+*
+!package.json
+!server.mjs
+!index.html
+!assets
