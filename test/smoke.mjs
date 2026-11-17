@@ -9,7 +9,7 @@ import { spawn, spawnSync } from "node:child_process";
 import {
   mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, existsSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, networkInterfaces } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import http from "node:http";
 import { fileURLToPath } from "node:url";
@@ -44,7 +44,7 @@ function req(method, path, opts = {}) {
     Object.assign(headers, opts.headers || {}); // e.g. browser-style Origin / Sec-Fetch-Site
     const u = new URL(path, BASE);
     const r = http.request(
-      { host: "127.0.0.1", port: PORT, method, path: u.pathname + u.search, headers },
+      { host: "127.0.0.1", port: opts.port || PORT, method, path: u.pathname + u.search, headers },
       (res) => {
         let b = "";
         res.on("data", (c) => (b += c));
@@ -109,6 +109,31 @@ async function main() {
     STUB_EXIT_DELAY_MS: "400", // widen the restart-race window deterministically
   });
 
+  // Extra server instance on its own port + state dir (env overrides the defaults above).
+  // stop() sends SIGTERM like a container runtime would and waits for the exit.
+  const extraDirs = [];
+  async function startExtra(port, env = {}) {
+    const dir = mkdtempSync(join(tmp, "extra-"));
+    extraDirs.push(dir);
+    const x = { port, dir, out: "", err: "", proc: null };
+    x.proc = spawn("node", [join(ROOT, "server.mjs")], {
+      env: { ...serverEnv(), PI_GUI_PORT: String(port), PI_GUI_STATE_DIR: dir, ...env },
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    x.proc.stdout.on("data", (c) => (x.out += c));
+    x.proc.stderr.on("data", (c) => (x.err += c));
+    for (let i = 0; i < 75; i++) {
+      if ((await req("GET", "/healthz", { port })).status === 200) { x.up = true; break; }
+      await sleep(200);
+    }
+    x.get = (path, opts = {}) => req("GET", path, { ...opts, port });
+    x.stop = async () => {
+      if (x.proc.exitCode === null) x.proc.kill("SIGTERM");
+      if (!(await sleepUntil(() => x.proc.exitCode !== null, 5000))) x.proc.kill("SIGKILL");
+    };
+    return x;
+  }
+
   server = spawn("node", [join(ROOT, "server.mjs")], {
     env: serverEnv(),
     stdio: ["ignore", "pipe", "pipe"],
@@ -136,6 +161,53 @@ async function main() {
   check("host: accepts 127.0.0.1 Host", okHost.status === 200 && okHost.json?.sessions?.length >= 1, `got ${okHost.status}`);
   const lhHost = await req("GET", "/api/info", { host: `localhost:${PORT}` });
   check("host: accepts localhost Host", lhHost.status === 200, `got ${lhHost.status}`);
+
+  // ---- /healthz: liveness probe for container healthchecks ----
+  const hz = await req("GET", "/healthz");
+  const nSessions = ((await req("GET", "/api/sessions")).json ?? []).length;
+  check("healthz: 200 {ok, version, sessions}", hz.status === 200 && hz.json?.ok === true && hz.json?.version === pkgVersion && hz.json?.sessions === nSessions, JSON.stringify(hz.json));
+  const hzBad = await req("GET", "/healthz", { host: "evil.example.com" });
+  check("healthz: subject to the Host check (403)", hzBad.status === 403, `got ${hzBad.status}`);
+
+  // ---- PI_GUI_HOST: default is loopback only, anything else is announced loudly ----
+  check("bind: default server prints no exposure warning", !/NO authentication/.test(serverErr), serverErr.slice(0, 200));
+  const lanIp = Object.values(networkInterfaces()).flat().find((i) => i && i.family === "IPv4" && !i.internal)?.address;
+  if (lanIp) { // only meaningful on a machine that has a non-loopback address
+    const viaLan = await new Promise((res_) => {
+      const r = http.get({ host: lanIp, port: PORT, path: "/healthz" }, (res) => { res.resume(); res_({ status: res.statusCode }); });
+      r.on("error", (e) => res_({ status: 0, err: e.code }));
+    });
+    check("bind: default server is not reachable on a non-loopback address", viaLan.status === 0 && viaLan.err === "ECONNREFUSED", JSON.stringify(viaLan));
+  }
+  const X = await startExtra(PORT + 2, {
+    PI_GUI_HOST: "0.0.0.0",
+    PI_GUI_ALLOWED_HOSTS: " Pi.Example.com , proxy.example.com:8443,[::1]:9999,, ",
+  });
+  check("bind: PI_GUI_HOST=0.0.0.0 server starts and answers on loopback", X.up && (await X.get("/healthz")).status === 200);
+  check("bind: startup line shows the actual bind address", /http:\/\/0\.0\.0\.0:\d+/.test(X.out), X.out.slice(0, 200));
+  check("bind: non-loopback host prints a no-authentication warning", /WARNING.*0\.0\.0\.0/.test(X.err) && /NO authentication/.test(X.err) && /reverse proxy/.test(X.err), X.err.slice(0, 300));
+
+  // ---- PI_GUI_ALLOWED_HOSTS: Host header ----
+  const hostOk = async (h) => (await X.get("/api/info", { host: h })).status;
+  check("allowed hosts: name without port matches (case-insensitive, entry trimmed)", (await hostOk("pi.example.com")) === 200 && (await hostOk("PI.Example.COM")) === 200);
+  check("allowed hosts: name without port matches any port", (await hostOk("pi.example.com:8080")) === 200);
+  check("allowed hosts: entry with a port matches exactly", (await hostOk("proxy.example.com:8443")) === 200);
+  check("allowed hosts: entry with a port rejects other ports and no port", (await hostOk("proxy.example.com:443")) === 403 && (await hostOk("proxy.example.com")) === 403);
+  check("allowed hosts: bracketed IPv6 literal with port", (await hostOk("[::1]:9999")) === 200 && (await hostOk("[::1]:9998")) === 403);
+  check("allowed hosts: unlisted and look-alike hosts rejected", (await hostOk("evil.example.com")) === 403 && (await hostOk("pi.example.com.evil.com")) === 403 && (await hostOk("xpi.example.com")) === 403);
+  check("allowed hosts: loopback still accepted", (await hostOk(`127.0.0.1:${PORT + 2}`)) === 200 && (await hostOk(`localhost:${PORT + 2}`)) === 200);
+  const dflt = await req("GET", "/api/info", { host: "pi.example.com" });
+  check("allowed hosts: unset by default (other server still rejects pi.example.com)", dflt.status === 403, `got ${dflt.status}`);
+
+  // ---- PI_GUI_ALLOWED_HOSTS: Origin (same list; browsers send the proxy's name) ----
+  const originOk = async (o) => (await X.get("/api/info", { host: "pi.example.com", headers: { Origin: o, "Sec-Fetch-Site": "same-origin" } })).status;
+  check("allowed hosts: Origin of an allowed name accepted", (await originOk("https://pi.example.com")) === 200 && (await originOk("https://PI.example.com:8443")) === 200);
+  check("allowed hosts: Origin with a port-pinned entry", (await originOk("https://proxy.example.com:8443")) === 200 && (await originOk("https://proxy.example.com")) === 403);
+  check("allowed hosts: foreign Origin still refused (403)", (await originOk("https://evil.example.com")) === 403 && (await originOk("null")) === 403);
+  check("allowed hosts: loopback Origin still accepted", (await originOk(`http://127.0.0.1:${PORT + 2}`)) === 200);
+  const postOrigin = await X.get("/api/sessions", { host: "pi.example.com", headers: { Origin: "https://pi.example.com" } });
+  check("allowed hosts: allowed Origin passes the CSRF check on /api", postOrigin.status === 200, `got ${postOrigin.status}`);
+  await X.stop();
 
   // ---- second instance on a busy port: clear error, exit 1, no pi spawned ----
   const startsBefore = stubLogEntries(stubLog).filter((e) => e.event === "start").length;

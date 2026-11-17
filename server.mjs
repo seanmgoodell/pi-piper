@@ -13,10 +13,14 @@
 //   GET  /api/dirs?path=...          -> directory listing (for the project picker)
 //   GET  /api/file?path=...          -> file preview (for the file peek panel)
 //   GET  /api/download?path=...      -> raw file transfer (Export HTML; no preview caps)
+//   GET  /healthz                    -> { ok, version, sessions } (liveness probe for containers)
 //   GET  /                         -> the single-file UI
 //
 // Env:
+//   PI_GUI_HOST       listen address (default 127.0.0.1; 0.0.0.0 in the container image)
 //   PI_GUI_PORT       default 4747
+//   PI_GUI_ALLOWED_HOSTS  comma-separated extra hostnames accepted in the Host and Origin
+//                     checks (e.g. pi.example.com behind a reverse proxy); loopback always is
 //   PI_GUI_CWD        working directory for the initial session (default: $PWD)
 //   PI_BIN            pi executable (default: "pi")
 //   PI_GUI_NOTIFY=0   disable native notifications (macOS / Linux)
@@ -25,8 +29,9 @@
 //   PI_GUI_STATE      override the sessions.json path only (used by the tests)
 //   PI_GUI_PEEK_ANYWHERE=1  let /api/file + /api/download read outside the open sessions' folders
 //
-// The server binds 127.0.0.1 only — this is a local tool, not a web service.
-// Browser requests to /api/* must be same-origin (Origin / Sec-Fetch-Site checked) and
+// By default the server binds 127.0.0.1 only — this is a local tool, not a web service.
+// It has NO authentication: if PI_GUI_HOST exposes it on a network, put it behind a reverse
+// proxy that authenticates. Browser requests to /api/* must be same-origin (Origin / Sec-Fetch-Site checked) and
 // POSTs must be application/json, so other websites can't drive pi through your browser.
 
 import http from "node:http";
@@ -42,6 +47,7 @@ import { randomUUID } from "node:crypto";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PI_GUI_PORT || 4747);
+const HOST = (process.env.PI_GUI_HOST || "").trim() || "127.0.0.1";
 const DEFAULT_CWD = process.env.PI_GUI_CWD || process.cwd();
 const PI_BIN = process.env.PI_BIN || "pi";
 const MAX_SESSIONS = 5;
@@ -389,6 +395,32 @@ async function readJson(req) {
 }
 
 const LOOPBACK = new Set([`127.0.0.1:${PORT}`, `localhost:${PORT}`, `[::1]:${PORT}`]);
+
+// "Host:port" or "[v6]:port" -> { name, port|null }, lowercased; null if unusable.
+// A bare IPv6 literal (several colons, no brackets) is taken as a name with no port.
+function splitHostPort(str) {
+  const s = String(str || "").trim().toLowerCase();
+  let m = s.match(/^(\[[^\]]+\])(?::(\d+))?$/);
+  if (m) return { name: m[1], port: m[2] ?? null };
+  if ((s.match(/:/g) || []).length > 1) return { name: `[${s}]`, port: null };
+  m = s.match(/^([^:\s/]+)(?::(\d+))?$/);
+  return m ? { name: m[1], port: m[2] ?? null } : null;
+}
+// PI_GUI_ALLOWED_HOSTS: extra names accepted next to the loopback ones (reverse-proxy setups)
+const ALLOWED_HOSTS = (process.env.PI_GUI_ALLOWED_HOSTS || "").split(",").map(splitHostPort).filter(Boolean);
+// An entry without a port matches that name on any port (or none); with a port, exactly.
+function hostAllowed(hostHeader) {
+  const h = String(hostHeader || "").trim().toLowerCase();
+  if (!h) return false;
+  if (LOOPBACK.has(h)) return true;
+  const got = splitHostPort(h);
+  return !!got && ALLOWED_HOSTS.some((a) => a.name === got.name && (a.port === null || a.port === got.port));
+}
+function isLoopbackAddr(addr) {
+  const a = addr.toLowerCase().replace(/^\[|\]$/g, "");
+  return a === "localhost" || a === "::1" || a === "::ffff:127.0.0.1" || /^127\./.test(a);
+}
+
 // Why an API request is refused, or null if it's fine. The Host check stops DNS rebinding;
 // Origin / Sec-Fetch-Site stop other websites (CSRF). Non-browser clients (curl, the
 // tests) send neither header and are allowed. Requiring JSON on POST makes any
@@ -398,7 +430,7 @@ function refusal(req) {
   if (origin && origin !== "null") {
     let host = "";
     try { host = new URL(origin).host; } catch { /* malformed */ }
-    if (!LOOPBACK.has(host)) return [403, "cross-origin request refused"];
+    if (!hostAllowed(host)) return [403, "cross-origin request refused"];
   } else if (origin === "null") return [403, "opaque-origin request refused"];
   const site = req.headers["sec-fetch-site"];
   if (site && site !== "same-origin" && site !== "none") return [403, "cross-site request refused"];
@@ -424,14 +456,19 @@ function infoOf(sess) {
 }
 
 const server = http.createServer(async (req, res) => {
-  // DNS-rebinding mitigation: only accept requests addressed to the loopback host
-  const host = (req.headers.host || "").toLowerCase();
-  if (!LOOPBACK.has(host)) {
+  // DNS-rebinding mitigation: only accept requests addressed to a loopback name or one
+  // listed in PI_GUI_ALLOWED_HOSTS
+  if (!hostAllowed(req.headers.host)) {
     sendJson(res, 403, { error: "bad host" });
     return;
   }
   const u = new URL(req.url, "http://localhost");
   try {
+    if (req.method === "GET" && u.pathname === "/healthz") {
+      // liveness probe (container HEALTHCHECK, proxy checks): no session details, no Origin rules
+      sendJson(res, 200, { ok: true, version: VERSION, sessions: sessions.size });
+      return;
+    }
     if (req.method === "GET" && u.pathname === "/") {
       // a top-level navigation (bookmark, link) is harmless; only /api/* is guarded below
       // read before writeHead: a failed read after the headers were committed used to
@@ -569,14 +606,18 @@ const server = http.createServer(async (req, res) => {
 server.on("error", (e) => {
   if (e.code === "EADDRINUSE") {
     const find = process.platform === "win32" ? `netstat -ano | findstr :${PORT}` : `lsof -nP -iTCP:${PORT} -sTCP:LISTEN`;
-    console.error(`pi-piper: port ${PORT} is already in use: another pi-piper (or other app) is running.\n` +
+    console.error(`pi-piper: port ${PORT} is already in use on ${HOST}: another pi-piper (or other app) is running.\n` +
       `  find it:  ${find}\n  or use another port:  PI_GUI_PORT=${PORT + 1} node server.mjs`);
   } else {
-    console.error(`pi-piper: can't listen on 127.0.0.1:${PORT}: ${e.message}`);
+    console.error(`pi-piper: can't listen on ${HOST}:${PORT}: ${e.message}`);
   }
   process.exit(1);
 });
-server.listen(PORT, "127.0.0.1", () => {
+server.listen(PORT, HOST, () => {
+  if (!isLoopbackAddr(HOST)) {
+    console.warn(`pi-piper: WARNING: listening on ${HOST}, not just loopback. pi-piper has NO authentication, and anyone who can\n` +
+      `  reach it gets a shell via bash mode and the agent's tools. Run it only behind a reverse proxy that authenticates.`);
+  }
   // restore previous sessions (or start one fresh)
   const saved = loadSavedSessions();
   if (saved.length) {
@@ -588,7 +629,9 @@ server.listen(PORT, "127.0.0.1", () => {
   } else {
     createSession(null, null);
   }
-  console.log(`pi-piper${VERSION ? " v" + VERSION : ""}: http://127.0.0.1:${PORT}  (initial cwd: ${DEFAULT_CWD}, ${sessions.size} session${sessions.size === 1 ? "" : "s"}, restored ${Math.min(saved.length, MAX_SESSIONS)}, state: ${STATE_DIR})`);
+  const shown = HOST.includes(":") && !HOST.startsWith("[") ? `[${HOST}]` : HOST;
+  const allowed = ALLOWED_HOSTS.length ? `, allowed hosts: ${ALLOWED_HOSTS.map((a) => a.name + (a.port ? ":" + a.port : "")).join(" ")}` : "";
+  console.log(`pi-piper${VERSION ? " v" + VERSION : ""}: http://${shown}:${PORT}  (initial cwd: ${DEFAULT_CWD}, ${sessions.size} session${sessions.size === 1 ? "" : "s"}, restored ${Math.min(saved.length, MAX_SESSIONS)}, state: ${STATE_DIR}${allowed})`);
 });
 let shuttingDown = false;
 async function killAll() {
