@@ -1,0 +1,28 @@
+# Copy to compose.yml and adjust. Build first:  docker build -t pi-piper .
+#
+# pi-piper has NO authentication, and bash mode plus the agent's tools give a
+# shell to anyone who can reach it. Publish the port on loopback only (as below)
+# and put a TLS + authentication reverse proxy in front of it.
+services:
+  pi-piper:
+    image: pi-piper
+    # build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4747:4747"
+    environment:
+      # Hostnames the proxy serves it under (Host and Origin checks). Required
+      # when you reach it through a proxy rather than http://127.0.0.1:4747.
+      # PI_GUI_ALLOWED_HOSTS: pi.example.com
+      # Keepalive for idle proxy timeouts, in ms (0 disables).
+      # PI_GUI_SSE_KEEPALIVE_MS: "25000"
+      PI_GUI_NOTIFY: "0"
+    volumes:
+      # pi's auth, models and conversations (~/.pi/agent) and pi-piper's state
+      - pi-home:/home/pi
+      # projects the agent works on
+      - workspace:/workspace
+
+volumes:
+  pi-home:
+  workspace:

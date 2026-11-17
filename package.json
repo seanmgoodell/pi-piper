@@ -1,6 +1,6 @@
 {
   "name": "pi-piper",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "Zero-dependency local web GUI for the pi coding agent",
   "private": true,
   "license": "MIT",
