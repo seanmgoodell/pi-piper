@@ -92,7 +92,7 @@ is private to your account (`~/.pi/agent/auth.json`); do not share it.
 ### 3. pi-piper
 
 ```sh
-git clone https://github.com/seanhome71/pi-piper.git ~/pi-piper
+git clone ssh://git@gitlab.seanlab.us:2224/sgoodell/pi-piper.git ~/pi-piper
 cd ~/pi-piper && node server.mjs
 # open http://127.0.0.1:4747
 ```
@@ -182,6 +182,11 @@ with `--build-arg PI_VERSION=<version>`):
 ```sh
 docker build -t pi-piper .
 ```
+
+The image is based on `node:22-alpine`, with bash and the GNU core tools
+installed so the agent's commands behave as on Debian. Debian bookworm and
+trixie both ship an openssh-client with a critical CVE and no fix, which a
+registry that blocks critical vulnerabilities (Harbor) refuses to serve.
 
 [`compose.example.yml`](compose.example.yml) is a ready-made service: copy it
 to `compose.yml`, adjust, and start it.
