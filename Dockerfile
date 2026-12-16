@@ -6,34 +6,41 @@
 # pi-piper has no authentication. Run the container behind a reverse proxy that
 # authenticates; see "Run in a container" in the README.
 
-# pi needs Node >= 22.19
-FROM node:22-bookworm-slim
+# pi needs Node >= 22.19. Alpine rather than Debian: bookworm and trixie both
+# carry a critical openssh-client CVE with no Debian fix, and Harbor refuses to
+# serve images with critical CVEs.
+FROM node:22-alpine
 
 # pi release baked into the image; bump it to update pi
-ARG PI_VERSION=1.5.2
+ARG PI_VERSION=1.8.0
 # pi-piper release, recorded in the OCI labels
 ARG VERSION=dev
 
 LABEL org.opencontainers.image.title="pi-piper" \
       org.opencontainers.image.description="Web GUI for the pi coding agent" \
       org.opencontainers.image.licenses="MIT" \
-      org.opencontainers.image.source="https://github.com/seanhome71/pi-piper" \
+      org.opencontainers.image.source="https://gitlab.seanlab.us/sgoodell/pi-piper" \
       org.opencontainers.image.version="${VERSION}"
 
 # tini reaps zombies and forwards SIGTERM to node; the rest is what the agent's
-# bash tool commonly reaches for
-RUN apt-get update \
- && apt-get install -y --no-install-recommends \
-      tini git openssh-client python3 curl jq ripgrep ca-certificates \
- && rm -rf /var/lib/apt/lists/*
+# bash tool commonly reaches for. bash and the GNU tools replace busybox's
+# versions so commands behave as they do on Debian.
+RUN apk add --no-cache \
+      tini bash git openssh-client python3 curl jq ripgrep ca-certificates \
+      coreutils findutils grep sed diffutils procps less
 
-RUN npm install -g --ignore-scripts @earendil-works/pi-coding-agent@${PI_VERSION} \
+# npm 11 no longer bundles cross-spawn (npm 10 ships 7.0.6, a critical CVE);
+# pi 1.8.0 is the first release that depends on cross-spawn 7.1.x.
+RUN npm install -g --ignore-scripts npm@11.21.3 \
+ && npm install -g --ignore-scripts @earendil-works/pi-coding-agent@${PI_VERSION} \
  && npm cache clean --force
 
 # The base image ships a "node" user and group at uid/gid 1000: rename them to
 # "pi" (and move the home directory) instead of creating a second 1000.
-RUN groupmod --new-name pi node \
- && usermod --login pi --home /home/pi --move-home node \
+RUN apk add --no-cache --virtual .user-tools shadow \
+ && groupmod --new-name pi node \
+ && usermod --login pi --home /home/pi --move-home --shell /bin/bash node \
+ && apk del .user-tools \
  && mkdir -p /workspace /app \
  && chown pi:pi /workspace
 

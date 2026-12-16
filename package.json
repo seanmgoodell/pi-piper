@@ -1,10 +1,10 @@
 {
   "name": "pi-piper",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Zero-dependency local web GUI for the pi coding agent",
   "private": true,
   "license": "MIT",
-  "repository": "github:seanhome71/pi-piper",
+  "repository": "git+https://gitlab.seanlab.us/sgoodell/pi-piper.git",
   "engines": { "node": ">=18" },
   "scripts": {
     "start": "node server.mjs",
