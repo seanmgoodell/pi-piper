@@ -92,7 +92,7 @@ is private to your account (`~/.pi/agent/auth.json`); do not share it.
 ### 3. pi-piper
 
 ```sh
-git clone ssh://git@gitlab.seanlab.us:2224/sgoodell/pi-piper.git ~/pi-piper
+git clone https://github.com/seanmgoodell/pi-piper.git ~/pi-piper
 cd ~/pi-piper && node server.mjs
 # open http://127.0.0.1:4747
 ```
