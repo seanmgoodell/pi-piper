@@ -19,7 +19,7 @@ ARG VERSION=dev
 LABEL org.opencontainers.image.title="pi-piper" \
       org.opencontainers.image.description="Web GUI for the pi coding agent" \
       org.opencontainers.image.licenses="MIT" \
-      org.opencontainers.image.source="https://gitlab.seanlab.us/sgoodell/pi-piper" \
+      org.opencontainers.image.source="https://github.com/seanmgoodell/pi-piper" \
       org.opencontainers.image.version="${VERSION}"
 
 # tini reaps zombies and forwards SIGTERM to node; the rest is what the agent's
