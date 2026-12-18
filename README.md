@@ -8,8 +8,8 @@
 # pi-piper
 
 A tiny local web GUI for the [pi coding agent](https://github.com/badlogic/pi-mono).
-Zero npm dependencies: plain Node >= 18 + one HTML file (current pi requires
-Node >= 22.19). It spawns `pi --mode rpc`, bridges JSONL ↔ the browser over
+Zero npm dependencies: Node plus one HTML file. Needs **Node >= 22.19**,
+because current pi does (pi-piper itself would run on Node 18). It spawns `pi --mode rpc`, bridges JSONL ↔ the browser over
 HTTP + SSE, and renders a
 full chat transcript with streaming, tool calls, thinking blocks, and
 multiple parallel sessions.
@@ -56,12 +56,13 @@ brew install node
 # Arch (CachyOS)
 sudo pacman -S --needed nodejs npm git
 
-# Debian (Ubuntu)
-sudo apt update
-sudo apt install -y nodejs npm git
+# Debian / Ubuntu: the distro's Node is too old for pi (Ubuntu 24.04 ships 18),
+# so install Node 22 from NodeSource (its nodejs package includes npm)
+curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+sudo apt install -y nodejs git
 
 # Red Hat (Fedora)
-sudo dnf install -y nodejs git
+sudo dnf install -y nodejs npm git
 
 # openSUSE (Tumbleweed)
 sudo zypper install -y nodejs git
@@ -74,7 +75,7 @@ winget install OpenJS.NodeJS.LTS
 winget install Git.Git
 ```
 
-Distro-repo Node versions can trail pi's **>= 22.19** requirement — notably on
+Distro-repo Node versions can trail pi's **>= 22.19** requirement, notably on
 Debian/Ubuntu LTS and RHEL-family releases. Check `node --version`; if it's
 older, install Node 22+ from NodeSource (deb.nodesource.com /
 rpm.nodesource.com) or via nvm.
@@ -82,8 +83,14 @@ rpm.nodesource.com) or via nvm.
 ### 2. pi
 
 ```sh
+# macOS, Windows, or Node from nvm
 npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+
+# Linux with the distro's or NodeSource's Node (the global folder belongs to root)
+sudo npm install -g --ignore-scripts @earendil-works/pi-coding-agent
+
 pi --version                   # sanity check
+command -v pi                  # where it landed: /usr/local/bin on most distros, /usr/bin on Arch
 ```
 
 Run `pi`, then `/login` to configure your own model provider. Authentication
@@ -96,6 +103,9 @@ git clone https://github.com/seanmgoodell/pi-piper.git ~/pi-piper
 cd ~/pi-piper && node server.mjs
 # open http://127.0.0.1:4747
 ```
+
+On Windows (PowerShell), clone to the folder the launchers below expect:
+`git clone https://github.com/seanmgoodell/pi-piper.git "$HOME\pi-piper"`.
 
 ### Start at login (optional)
 
@@ -124,18 +134,21 @@ launchctl load ~/Library/LaunchAgents/us.sean.pi-piper.plist
 ```
 
 **Linux (systemd --user)** — tested on Arch (CachyOS); works on any systemd
-distro. Note the PATH: `pi` and `node` must be on it (if `node` lives
-elsewhere, use `command -v node`):
+distro. Note the PATH: the folders of both `pi` and `node` must be on it.
+`npm install -g` puts `pi` in `/usr/local/bin` on most distros (`/usr/bin` on
+Arch); check with `command -v pi` and `command -v node`, and adjust `PATH` and
+`ExecStart` if yours differ (nvm, for example, keeps both under `~/.nvm`):
 
 ```sh
+mkdir -p ~/.config/systemd/user
 cat > ~/.config/systemd/user/pi-piper.service <<'EOF'
 [Unit]
 Description=pi-piper local web GUI
 
 [Service]
 WorkingDirectory=%h/pi-piper
-Environment=PATH=/usr/bin:/bin
-ExecStart=/usr/bin/node server.mjs
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env node server.mjs
 Restart=on-failure
 
 [Install]
@@ -168,6 +181,17 @@ it:
 netstat -ano | findstr :4747
 taskkill /PID <pid> /F
 ```
+
+### Updating
+
+```sh
+cd ~/pi-piper && git pull                                         # pi-piper
+npm install -g --ignore-scripts @earendil-works/pi-coding-agent@latest   # pi (add sudo as in step 2)
+```
+
+Then restart pi-piper (stop and start it, or `systemctl --user restart
+pi-piper`, or `launchctl kickstart -k gui/$(id -u)/us.sean.pi-piper`). Open tabs
+come back and resume their conversations.
 
 ## Run in a container
 
