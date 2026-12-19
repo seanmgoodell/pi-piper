@@ -242,6 +242,16 @@ The container runs as the unprivileged user `pi` (uid/gid 1000); bind mounts
 need to be writable by that id. The image also carries git, ssh, python3,
 curl, jq and ripgrep for the agent's tools.
 
+**pnpm instead of npm.** The image has no `npm` or `npx`: every npm release
+bundles a version of `tar` with known vulnerabilities, fixed only in a newer
+`tar` that npm can't use yet. pnpm takes their place:
+
+- `pi install npm:<package>` works as usual. On each start the container sets
+  `"npmCommand": ["pnpm"]` in `~/.pi/agent/settings.json`, unless you have
+  already set `npmCommand` there yourself.
+- For JavaScript projects, use `pnpm install`, `pnpm add` and `pnpm dlx` (for
+  `npx`). Set the pnpm version with `--build-arg PNPM_VERSION=<version>`.
+
 First start: sign pi in to your model provider once. It is stored in the
 `/home/pi` volume, so it survives restarts and image updates.
 
