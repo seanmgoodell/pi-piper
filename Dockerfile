@@ -12,7 +12,7 @@
 FROM node:22-alpine
 
 # pi release baked into the image; bump it to update pi
-ARG PI_VERSION=1.8.0
+ARG PI_VERSION=1.10.0
 # pi-piper release, recorded in the OCI labels
 ARG VERSION=dev
 
@@ -30,7 +30,7 @@ RUN apk add --no-cache \
       coreutils findutils grep sed diffutils procps less
 
 # npm 11 no longer bundles cross-spawn (npm 10 ships 7.0.6, a critical CVE);
-# pi 1.8.0 is the first release that depends on cross-spawn 7.1.x.
+# pi 1.8.0 and later depend on cross-spawn 7.1.x.
 RUN npm install -g --ignore-scripts npm@11.21.3 \
  && npm install -g --ignore-scripts @earendil-works/pi-coding-agent@${PI_VERSION} \
  && npm cache clean --force
