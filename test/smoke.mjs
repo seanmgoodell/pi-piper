@@ -448,11 +448,32 @@ async function main() {
 
   // ---- index.html inline script parses (server-independent) ----
   const html = readFileSync(join(ROOT, "index.html"), "utf8");
-  const m = html.match(/<script>([\s\S]*)<\/script>/);
+  const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((x) => x[1]);
   const ui = join(tmp, "ui-check.mjs");
-  writeFileSync(ui, m ? m[1] : "");
-  const syntax = spawnSync("node", ["--check", ui], { encoding: "utf8" });
-  check("index.html: inline <script> passes node --check", !!m && syntax.status === 0, (syntax.stderr || "").slice(0, 300));
+  const bad = scripts.map((src, i) => {
+    writeFileSync(ui, src);
+    const r = spawnSync("node", ["--check", ui], { encoding: "utf8" });
+    return r.status === 0 ? null : `script ${i + 1}: ${(r.stderr || "").slice(0, 300)}`;
+  }).filter(Boolean);
+  check("index.html: every inline <script> passes node --check", scripts.length >= 2 && !bad.length, bad.join("\n") || `found ${scripts.length}`);
+
+  // ---- themes: every theme in the picker defines every colour the default does ----
+  const varsOf = (sel) => {
+    const i = html.indexOf(sel + " {");
+    if (i < 0) return null;
+    const block = html.slice(i, html.indexOf("}", i));
+    return new Set([...block.matchAll(/(--[a-z0-9-]+):/g)].map((x) => x[1]));
+  };
+  const darkVars = varsOf(':root, [data-theme="dark"]');
+  const picker = [...(html.match(/<select id="theme"[\s\S]*?<\/select>/)?.[0] || "").matchAll(/value="([a-z]+)"/g)].map((x) => x[1]);
+  const gaps = picker.filter((t) => t !== "system" && t !== "dark").flatMap((t) => {
+    const v = varsOf(`[data-theme="${t}"]`);
+    return v ? [...darkVars].filter((k) => !v.has(k)).map((k) => `${t} lacks ${k}`) : [`${t}: no [data-theme] block`];
+  });
+  check("themes: each theme defines all the default theme's colours", darkVars?.size > 20 && picker.includes("dark") && picker.length >= 4 && !gaps.length, gaps.join(", ") || `picker=${picker}`);
+  const css = html.slice(html.indexOf("<style>"), html.indexOf("</style>"));
+  const stray = css.split("\n").filter((l) => /#[0-9a-f]{3,8}\b/i.test(l) && !/^\s*--[a-z0-9-]+:/.test(l) && !/svg\+xml/.test(l));
+  check("themes: no hard-coded colours outside the theme blocks", !stray.length, stray.slice(0, 3).join(" | "));
 
   // ---- boot restore: kill the server, restart it, sessions come back ----
   const beforeBoot = (await req("GET", "/api/sessions")).json ?? [];
