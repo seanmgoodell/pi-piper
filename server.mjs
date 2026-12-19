@@ -25,6 +25,7 @@
 //                     proxies don't drop them (default 25000; 0 disables)
 //   PI_GUI_CWD        working directory for the initial session (default: $PWD)
 //   PI_BIN            pi executable (default: "pi")
+//   PI_GUI_MAX_SESSIONS  most sessions (pi processes) open at once, 1-50 (default 5)
 //   PI_GUI_NOTIFY=0   disable native notifications (macOS / Linux)
 //   PI_GUI_STATE_DIR  where sessions.json / projects.json live
 //                     (default: $XDG_STATE_HOME/pi-piper, ~/.local/state/pi-piper, or %LOCALAPPDATA%\pi-piper)
@@ -56,7 +57,10 @@ const SSE_KEEPALIVE_MS = (() => {
 const HOST = (process.env.PI_GUI_HOST || "").trim() || "127.0.0.1";
 const DEFAULT_CWD = process.env.PI_GUI_CWD || process.cwd();
 const PI_BIN = process.env.PI_BIN || "pi";
-const MAX_SESSIONS = 5;
+const MAX_SESSIONS = (() => {
+  const n = Number(process.env.PI_GUI_MAX_SESSIONS ?? 5);
+  return Number.isInteger(n) && n >= 1 && n <= 50 ? n : 5;
+})();
 // single source of truth for the version shown in the UI: package.json
 const VERSION = (() => {
   try { return String(JSON.parse(readFileSync(join(__dirname, "package.json"), "utf8")).version || "") || null; }
@@ -170,6 +174,7 @@ function createSession(cwd, name, sessionFile) {
 function startPi(sess) {
   sess.piAlive = false;
   sess.piExitCode = null;
+  sess.down = null;
   const args = ["--mode", "rpc"];
   if (sess.sessionFile) args.push("--session", sess.sessionFile); // resume the conversation
   const pi = spawn(PI_BIN, args, {
@@ -185,14 +190,16 @@ function startPi(sess) {
     const hint = e.code === "ENOENT" ? ` ("${PI_BIN}" not found: install pi or set PI_BIN)` : "";
     console.error(`pi-piper: pi failed to start in ${sess.cwd}: ${e.message}${hint}`);
     failPending(sess, `pi failed to start: ${e.message}${hint}`); // "exit" may never follow a spawn error
-    broadcast(sess, { type: "pi_spawn_error", error: e.message + hint });
+    sess.down = { type: "pi_spawn_error", error: e.message + hint };
+    broadcast(sess, sess.down);
   });
   pi.on("exit", (code, sig) => {
     if (sess.pi !== pi) return; // superseded by a restart — ignore the old child's exit
     sess.piAlive = false;
     sess.piExitCode = code;
     failPending(sess, `pi exited (code ${code})`);
-    broadcast(sess, { type: "pi_exited", code, signal: sig });
+    sess.down = { type: "pi_exited", code, signal: sig };
+    broadcast(sess, sess.down);
     if (sessions.has(sess.sid)) notify("pi-piper", `pi exited in ${sess.name || base(sess.cwd)}${code != null ? ` (code ${code})` : ""}`);
   });
 
@@ -579,6 +586,9 @@ const server = http.createServer(async (req, res) => {
 
       });
       res.write("retry: 2000\n\n");
+      // pi may have failed before this page connected (a spawn error comes right after
+      // POST /api/sessions answers): replay it, or the tab looks alive but does nothing
+      if (!sess.piAlive && sess.down) res.write("data: " + JSON.stringify(sess.down) + "\n\n");
       sess.clients.add(res);
       // comment line: ignored by EventSource, but keeps idle-timeout proxies from cutting the stream
       const keep = SSE_KEEPALIVE_MS > 0 ? setInterval(() => { try { res.write(": keepalive\n\n"); } catch {} }, SSE_KEEPALIVE_MS) : null;
