@@ -401,7 +401,7 @@ The version shown in the UI (bottom right) comes from `package.json`. Bump it
 there, commit, then tag the same version:
 
 ```sh
-git tag -a v0.1.2 -m "pi-piper v0.1.2" && git push origin main v0.1.2
+git tag -a v0.2.2 -m "pi-piper v0.2.2" && git push origin v0.2.2
 ```
 
 ## Notes
