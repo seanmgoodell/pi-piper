@@ -14,6 +14,9 @@ HTTP + SSE, and renders a
 full chat transcript with streaming, tool calls, thinking blocks, and
 multiple parallel sessions.
 
+Themes: Dark (the default), Light, Midnight, High contrast, or Match system,
+from the picker in the header. The choice is saved in your browser.
+
 ```
 browser  <--HTTP/SSE-->  node server.mjs  <--stdin/stdout JSONL-->  pi --mode rpc
 ```
