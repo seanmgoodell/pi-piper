@@ -12,6 +12,7 @@ import {
 import { tmpdir, networkInterfaces } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import http from "node:http";
+import net from "node:net";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -19,6 +20,23 @@ const PORT = 47711;
 const BASE = `http://127.0.0.1:${PORT}`;
 
 const results = [];
+// Appended to index.html's KW/LANG table by the ReDoS check: tries every string and
+// comment pattern on an opener followed by 60 repeats of an awkward piece, and reports
+// the slowest. A backtracking-prone pattern takes seconds to forever here.
+const REDOS_PROBE = String.raw`
+const openers = ["${"`"}", '"', "'", '"""', "'''", "/*", "--", "#"];
+const pieces = ["${"$"}{a}", "\\a", "''", "a", "$", "{}", '\\"', "\n", "*", "${"$"}{"];
+let worst = 0, where = "";
+for (const [name, l] of Object.entries(LANG)) for (const re of [l.str, l.com]) {
+  for (const o of openers) for (const p of pieces) {
+    const s = o + p.repeat(60);
+    const t = Date.now(); re.test(s); const ms = Date.now() - t;
+    if (ms > worst) { worst = ms; where = name + " " + re.source.slice(0, 40) + " on " + JSON.stringify(s.slice(0, 12)); }
+  }
+}
+console.log(JSON.stringify({ worst, where }));
+`;
+
 function check(name, cond, detail) {
   results.push({ name, ok: !!cond });
   console.log(`${cond ? "PASS" : "FAIL"}  ${name}${!cond ? `  → ${String(detail ?? "")}` : ""}`);
@@ -331,6 +349,18 @@ async function main() {
   check("csrf: non-JSON POST refused (415) — no preflight-free form/text POSTs", plain.status === 415, `got ${plain.status}`);
   const sameOrigin = await req("GET", "/api/info", { headers: { Origin: `http://127.0.0.1:${PORT}`, "Sec-Fetch-Site": "same-origin" } });
   check("csrf: same-origin browser request allowed", sameOrigin.status === 200, `got ${sameOrigin.status}`);
+
+  // ---- a request target new URL() rejects ("//[") must not crash the server ----
+  const rawStatus = await new Promise((done) => {
+    const sock = net.connect(PORT, "127.0.0.1", () =>
+      sock.end(`GET //[ HTTP/1.1\r\nHost: 127.0.0.1:${PORT}\r\nConnection: close\r\n\r\n`));
+    let buf = "";
+    sock.on("data", (c) => (buf += c));
+    sock.on("close", () => done(Number(buf.match(/^HTTP\/1\.1 (\d+)/)?.[1] || 0)));
+    sock.on("error", () => done(-1));
+  });
+  await sleep(200);
+  check("bad request path: 400, and the server keeps serving", rawStatus === 400 && (await req("GET", "/healthz")).status === 200, `status=${rawStatus}`);
   const page = await req("GET", "/", { headers: { "Sec-Fetch-Site": "cross-site" } });
   check("page: UI served on navigation, with CSP + nosniff", page.status === 200 && /default-src 'none'/.test(page.headers?.["content-security-policy"] || "") && page.headers?.["x-content-type-options"] === "nosniff", JSON.stringify(page.headers));
 
@@ -474,6 +504,20 @@ async function main() {
   const css = html.slice(html.indexOf("<style>"), html.indexOf("</style>"));
   const stray = css.split("\n").filter((l) => /#[0-9a-f]{3,8}\b/i.test(l) && !/^\s*--[a-z0-9-]+:/.test(l) && !/svg\+xml/.test(l));
   check("themes: no hard-coded colours outside the theme blocks", !stray.length, stray.slice(0, 3).join(" | "));
+
+  // ---- syntax-highlighter patterns stay linear on unterminated strings (ReDoS) ----
+  // Runs the KW/LANG table from index.html in a child with a hard timeout: an
+  // exponential pattern hangs instead of failing, so the timeout is the failure.
+  {
+    const kw = html.slice(html.indexOf("const KW = {"), html.indexOf("const LANG = {"));
+    const langStart = html.indexOf("const LANG = {");
+    const lang = html.slice(langStart, html.indexOf("\n};", langStart) + 3);
+    const probe = join(tmp, "redos-probe.mjs");
+    writeFileSync(probe, kw + lang + REDOS_PROBE);
+    const r = spawnSync("node", [probe], { encoding: "utf8", timeout: 15000 });
+    let out = null; try { out = JSON.parse(r.stdout); } catch {}
+    check("highlighter: every pattern stays fast on unterminated strings (no ReDoS)", r.status === 0 && out && out.worst < 250, r.error ? "timed out: a pattern backtracks exponentially" : JSON.stringify(out) + (r.stderr || "").slice(0, 200));
+  }
 
   // ---- boot restore: kill the server, restart it, sessions come back ----
   const beforeBoot = (await req("GET", "/api/sessions")).json ?? [];

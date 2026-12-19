@@ -492,15 +492,19 @@ function infoOf(sess) {
   return { sid: sess.sid, cwd: sess.cwd, name: sess.name, running: sess.piAlive, pid: sess.pi?.pid ?? null };
 }
 
-const server = http.createServer(async (req, res) => {
+async function handle(req, res) {
   // DNS-rebinding mitigation: only accept requests addressed to a loopback name or one
   // listed in PI_GUI_ALLOWED_HOSTS
   if (!hostAllowed(req.headers.host)) {
     sendJson(res, 403, { error: "bad host" });
     return;
   }
-  const u = new URL(req.url, "http://localhost");
   try {
+    // inside the try: a request target such as "//[" makes new URL() throw, and an
+    // exception escaping this async handler would crash the whole server (CWE-248)
+    let u;
+    try { u = new URL(req.url, "http://localhost"); }
+    catch { sendJson(res, 400, { error: "bad request path" }); return; }
     if (req.method === "GET" && u.pathname === "/healthz") {
       // liveness probe (container HEALTHCHECK, proxy checks): no session details, no Origin rules
       sendJson(res, 200, { ok: true, version: VERSION, sessions: sessions.size });
@@ -647,6 +651,16 @@ const server = http.createServer(async (req, res) => {
     if (!res.headersSent) sendJson(res, e.code === "ENOENT" ? 400 : 500, { error: e.message });
     else res.destroy();
   }
+}
+
+// Last line of defence: an error that still escapes handle() answers 500 (or drops the
+// connection) instead of becoming an unhandled rejection, which would end the process
+// and every pi session with it.
+const server = http.createServer((req, res) => {
+  handle(req, res).catch((e) => {
+    console.error("UNCAUGHT HANDLER ERROR", e?.stack || e);
+    try { if (!res.headersSent) sendJson(res, 500, { error: "internal error" }); else res.destroy(); } catch {}
+  });
 });
 
 // Claim the port FIRST, then start pi. Restoring sessions before listen() meant a busy
