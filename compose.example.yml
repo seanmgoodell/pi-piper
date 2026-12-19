@@ -16,6 +16,8 @@ services:
       # PI_GUI_ALLOWED_HOSTS: pi.example.com
       # Keepalive for idle proxy timeouts, in ms (0 disables).
       # PI_GUI_SSE_KEEPALIVE_MS: "25000"
+      # Most sessions (pi processes) open at once, 1-50.
+      # PI_GUI_MAX_SESSIONS: "5"
       PI_GUI_NOTIFY: "0"
     volumes:
       # pi's auth, models and conversations (~/.pi/agent) and pi-piper's state

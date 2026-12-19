@@ -33,6 +33,7 @@ Environment:
 | `PI_GUI_PORT` | `4747` | listen port |
 | `PI_GUI_ALLOWED_HOSTS` | none | comma-separated hostnames accepted in the `Host` and `Origin` checks besides loopback, e.g. `pi.example.com`. Case-insensitive; a name without a port matches any port, `name:port` matches exactly; put IPv6 literals in brackets |
 | `PI_GUI_SSE_KEEPALIVE_MS` | `25000` | interval of the `: keepalive` comment on each event stream, so proxies with idle timeouts keep it open; `0` disables |
+| `PI_GUI_MAX_SESSIONS` | `5` | most sessions (each one a pi process) open at once, `1`–`50` |
 | `PI_GUI_CWD` | `$PWD` | working dir for the initial session |
 | `PI_BIN` | `pi` | pi executable |
 | `PI_GUI_NOTIFY` | on (macOS & Linux) | `0` to disable native notifications (osascript / notify-send) |

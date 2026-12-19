@@ -243,6 +243,34 @@ async function main() {
     await Z.stop();
   }
 
+  // ---- PI_GUI_MAX_SESSIONS ----
+  {
+    const M = await startExtra(PORT + 8, { PI_GUI_MAX_SESSIONS: "2" });
+    const mi = (await M.get("/api/info")).json;
+    const m2 = await req("POST", "/api/sessions", { port: M.port, body: {} });
+    const m3 = await req("POST", "/api/sessions", { port: M.port, body: {} });
+    check("max sessions: PI_GUI_MAX_SESSIONS=2 reported and enforced", mi?.maxSessions === 2 && m2.status === 200 && m3.status === 409, JSON.stringify({ max: mi?.maxSessions, m2: m2.status, m3: m3.status }));
+    await M.stop();
+    const B = await startExtra(PORT + 9, { PI_GUI_MAX_SESSIONS: "lots" });
+    check("max sessions: a bad value falls back to 5", (await B.get("/api/info")).json?.maxSessions === 5);
+    await B.stop();
+  }
+
+  // ---- a pi that can't start: the failure reaches a page that connects afterwards ----
+  {
+    const F = await startExtra(PORT + 10, { PI_BIN: join(tmp, "no-such-pi") });
+    const fs0 = (await F.get("/api/sessions")).json?.[0];
+    await sleep(300);
+    const fStream = fs0 ? await openSseRaw(F.port, fs0.sid) : { text: "", close() {} };
+    await sleep(300);
+    check("spawn error: replayed to a late SSE client, with a hint", /"type":"pi_spawn_error"/.test(fStream.text) && /not found: install pi or set PI_BIN/.test(fStream.text), fStream.text.slice(0, 300));
+    const fInfo = (await F.get("/api/sessions")).json?.[0];
+    check("spawn error: session reported as not running", fInfo?.running === false, JSON.stringify(fInfo));
+    check("spawn error: logged on the server", /pi failed to start/.test(F.err), F.err.slice(0, 300));
+    fStream.close();
+    await F.stop();
+  }
+
   // ---- graceful shutdown: SIGTERM (what `docker stop` sends) keeps sessions resumable ----
   {
     const G = await startExtra(PORT + 5);

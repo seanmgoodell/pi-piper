@@ -1,8 +1,57 @@
 stages:
   - test
+  - image
 
 test:
   stage: test
   image: node:22
   script:
     - npm test
+
+# Build the container image, then prove it works: pi is installed, the server
+# starts a session with a live pi child, and the image's own HEALTHCHECK passes.
+build-image:
+  stage: image
+  image: docker:cli
+  services:
+    - name: docker:dind
+      alias: docker
+  variables:
+    DOCKER_HOST: tcp://docker:2376
+    DOCKER_TLS_CERTDIR: /certs
+    DOCKER_TLS_VERIFY: "1"
+    DOCKER_CERT_PATH: /certs/client
+    IMAGE: pi-piper-ci:$CI_COMMIT_SHA
+    TRIVY_IMAGE: aquasec/trivy:0.74.0
+  script:
+    - docker build --pull --build-arg VERSION=$CI_COMMIT_SHORT_SHA -t $IMAGE .
+    - docker run --rm --entrypoint pi $IMAGE --version
+    - docker run -d --name pp $IMAGE
+    - |
+      for i in $(seq 30); do
+        docker exec pp curl -fsS http://127.0.0.1:4747/healthz && break
+        sleep 2
+      done
+    - |
+      sessions=$(docker exec pp curl -fsS http://127.0.0.1:4747/api/sessions)
+      echo "$sessions"
+      echo "$sessions" | grep -q '"running":true'
+    # the HEALTHCHECK runs every 30s, so allow it up to 90s to report
+    - |
+      for i in $(seq 45); do
+        status=$(docker inspect -f '{{.State.Health.Status}}' pp)
+        [ "$status" = healthy ] && break
+        sleep 2
+      done
+      echo "health: $status"
+      test "$status" = healthy
+    # Harbor refuses to serve an image with a critical CVE: find out here, not at
+    # push time. The scan runs in this job because the saved image is too big to
+    # pass to another job as an artifact.
+    - docker create --name trivy $TRIVY_IMAGE >/dev/null
+    - docker cp trivy:/usr/local/bin/trivy /usr/local/bin/trivy
+    - docker save $IMAGE -o image.tar
+    - trivy image --input image.tar --scanners vuln --severity HIGH,CRITICAL
+    - trivy image --input image.tar --scanners vuln --severity CRITICAL --exit-code 1
+  after_script:
+    - docker logs pp 2>&1 | tail -50 || true
