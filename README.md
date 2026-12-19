@@ -7,12 +7,11 @@
 
 # pi-piper
 
-A tiny local web GUI for the [pi coding agent](https://github.com/badlogic/pi-mono).
-Zero npm dependencies: Node plus one HTML file. Needs **Node >= 22.19**,
-because current pi does (pi-piper itself would run on Node 18). It spawns `pi --mode rpc`, bridges JSONL ↔ the browser over
-HTTP + SSE, and renders a
-full chat transcript with streaming, tool calls, thinking blocks, and
-multiple parallel sessions.
+A tiny local web GUI for the [pi coding agent](https://github.com/earendil-works/pi).
+Zero npm dependencies: Node plus one HTML file. It spawns `pi --mode rpc`,
+bridges JSONL ↔ the browser over HTTP + SSE, and renders a full chat
+transcript with streaming, tool calls, thinking blocks, and multiple parallel
+sessions.
 
 Themes: Dark (the default), Light, Midnight, High contrast, or Match system,
 from the picker in the header. The choice is saved in your browser.
@@ -21,37 +20,30 @@ from the picker in the header. The choice is saved in your browser.
 browser  <--HTTP/SSE-->  node server.mjs  <--stdin/stdout JSONL-->  pi --mode rpc
 ```
 
-## Run
+## Quick start
+
+With Node 22.19 or newer and pi already installed (otherwise see
+[Setup on a new machine](#setup-on-a-new-machine)):
 
 ```sh
-cd ~/pi-piper
-node server.mjs          # http://127.0.0.1:4747
+git clone https://github.com/seanmgoodell/pi-piper.git ~/pi-piper
+cd ~/pi-piper && node server.mjs
+# open http://127.0.0.1:4747
 ```
 
-Environment:
-
-| Var | Default | Meaning |
-| --- | --- | --- |
-| `PI_GUI_HOST` | `127.0.0.1` | listen address. Anything but loopback prints a warning: there is no authentication (see [Run in a container](#run-in-a-container)) |
-| `PI_GUI_PORT` | `4747` | listen port |
-| `PI_GUI_ALLOWED_HOSTS` | none | comma-separated hostnames accepted in the `Host` and `Origin` checks besides loopback, e.g. `pi.example.com`. Case-insensitive; a name without a port matches any port, `name:port` matches exactly; put IPv6 literals in brackets |
-| `PI_GUI_SSE_KEEPALIVE_MS` | `25000` | interval of the `: keepalive` comment on each event stream, so proxies with idle timeouts keep it open; `0` disables |
-| `PI_GUI_MAX_SESSIONS` | `5` | most sessions (each one a pi process) open at once, `1`–`50` |
-| `PI_GUI_CWD` | `$PWD` | working dir for the initial session |
-| `PI_BIN` | `pi` | pi executable |
-| `PI_GUI_NOTIFY` | on (macOS & Linux) | `0` to disable native notifications (osascript / notify-send) |
-| `PI_GUI_STATE_DIR` | `~/.local/state/pi-piper` (`$XDG_STATE_HOME` if set; `%LOCALAPPDATA%\pi-piper` on Windows) | where `sessions.json` and `projects.json` are kept |
-| `PI_GUI_PEEK_ANYWHERE` | off | `1` lets file peek / download read outside the open sessions' folders |
-
-State used to live in `~/pi-piper/`; it is picked up from there (or from the
-checkout folder) on first start and saved to the new location from then on.
+Settings are environment variables; see [Configuration](#configuration). To
+run it on a server for other people, use the container (see
+[Run in a container](#run-in-a-container)).
 
 ## Setup on a new machine
 
 Works on macOS, Linux, and Windows (tested targets: macOS + Arch (CachyOS)).
-Three requirements: **Node >= 22.19** (for current pi), **pi**, and this folder.
+Three requirements: **Node 22.19 or newer**, **pi**, and this folder.
 
 ### 1. Node
+
+pi needs Node 22.19 or newer. The current LTS, Node 26 (supported until April
+2029), is the best choice; Node 22 reaches end of life in April 2027.
 
 ```sh
 # macOS (Homebrew)
@@ -60,16 +52,19 @@ brew install node
 # Arch (CachyOS)
 sudo pacman -S --needed nodejs npm git
 
-# Debian / Ubuntu: the distro's Node is too old for pi (Ubuntu 24.04 ships 18),
-# so install Node 22 from NodeSource (its nodejs package includes npm)
-curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+# Ubuntu 26.04: the distro's Node (22.22) is new enough
+sudo apt install -y nodejs npm git
+
+# Debian 13 and Ubuntu 24.04 ship Node 20 and 18, too old for pi: use NodeSource
+# (its nodejs package includes npm)
+curl -fsSL https://deb.nodesource.com/setup_26.x | sudo -E bash -
 sudo apt install -y nodejs git
 
-# Red Hat (Fedora)
+# Fedora
 sudo dnf install -y nodejs npm git
 
-# openSUSE (Tumbleweed)
-sudo zypper install -y nodejs git
+# openSUSE Tumbleweed
+sudo zypper install -y nodejs-default npm-default git
 
 # Alpine
 sudo apk add nodejs npm git
@@ -79,10 +74,9 @@ winget install OpenJS.NodeJS.LTS
 winget install Git.Git
 ```
 
-Distro-repo Node versions can trail pi's **>= 22.19** requirement, notably on
-Debian/Ubuntu LTS and RHEL-family releases. Check `node --version`; if it's
-older, install Node 22+ from NodeSource (deb.nodesource.com /
-rpm.nodesource.com) or via nvm.
+Check with `node --version`. If your distro's Node is older than 22.19 (common
+on LTS and RHEL-family releases), install Node 26 from NodeSource
+(deb.nodesource.com / rpm.nodesource.com) or with nvm.
 
 ### 2. pi
 
@@ -134,7 +128,7 @@ cat > ~/Library/LaunchAgents/us.sean.pi-piper.plist <<'EOF'
   <key>StandardErrorPath</key><string>/tmp/pi-piper.log</string>
 </dict></plist>
 EOF
-launchctl load ~/Library/LaunchAgents/us.sean.pi-piper.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/us.sean.pi-piper.plist
 ```
 
 **Linux (systemd --user)** — tested on Arch (CachyOS); works on any systemd
@@ -196,6 +190,27 @@ npm install -g --ignore-scripts @earendil-works/pi-coding-agent@latest   # pi (a
 Then restart pi-piper (stop and start it, or `systemctl --user restart
 pi-piper`, or `launchctl kickstart -k gui/$(id -u)/us.sean.pi-piper`). Open tabs
 come back and resume their conversations.
+
+Coming from a release before 0.2.0: state (open tabs, recent projects) used to
+live in `~/pi-piper/`. It is read from there on the first start and saved to
+`PI_GUI_STATE_DIR` from then on.
+
+## Configuration
+
+Set these in the environment of `node server.mjs` (or in the container):
+
+| Var | Default | Meaning |
+| --- | --- | --- |
+| `PI_GUI_HOST` | `127.0.0.1` | listen address. Anything but loopback prints a warning: there is no authentication (see [Run in a container](#run-in-a-container)) |
+| `PI_GUI_PORT` | `4747` | listen port |
+| `PI_GUI_ALLOWED_HOSTS` | none | comma-separated hostnames accepted in the `Host` and `Origin` checks besides loopback, e.g. `pi.example.com`. Case-insensitive; a name without a port matches any port, `name:port` matches exactly; put IPv6 literals in brackets |
+| `PI_GUI_SSE_KEEPALIVE_MS` | `25000` | interval of the `: keepalive` comment on each event stream, so proxies with idle timeouts keep it open; `0` disables |
+| `PI_GUI_MAX_SESSIONS` | `5` | most sessions (each one a pi process) open at once, `1`–`50` |
+| `PI_GUI_CWD` | `$PWD` | working dir for the initial session |
+| `PI_BIN` | `pi` | pi executable |
+| `PI_GUI_NOTIFY` | on (macOS & Linux) | `0` to disable native notifications (osascript / notify-send) |
+| `PI_GUI_STATE_DIR` | `~/.local/state/pi-piper` (`$XDG_STATE_HOME` if set; `%LOCALAPPDATA%\pi-piper` on Windows) | where `sessions.json` and `projects.json` are kept |
+| `PI_GUI_PEEK_ANYWHERE` | off | `1` lets file peek / download read outside the open sessions' folders |
 
 ## Run in a container
 
@@ -383,7 +398,12 @@ Zero-dependency smoke suite. It runs `server.mjs` against a stub `pi`
 (`test/stub-pi.mjs`) that speaks the RPC protocol, so it covers the HTTP/SSE
 surface, session lifecycle (restart races, stdin-EPIPE survival, graceful
 shutdown, `--session` resume, boot restore), the Host-header, CSRF and
-file-access checks, and `index.html` script syntax — without any LLM calls.
+file-access checks, `index.html` script syntax, and that every theme defines
+every colour — without any LLM calls.
+
+CI runs the suite on every push, then builds the container image and checks
+it: pi and pnpm run, a session starts, the health check passes, a pi package
+installs, and a Trivy scan finds no critical vulnerability.
 
 For a deeper acceptance pass against the real `pi` binary (costs a few LLM
 calls):
