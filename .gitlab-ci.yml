@@ -22,6 +22,7 @@ build-image:
     DOCKER_TLS_VERIFY: "1"
     DOCKER_CERT_PATH: /certs/client
     IMAGE: pi-piper-ci:$CI_COMMIT_SHA
+    TRIVY_IMAGE: aquasec/trivy:0.74.0
   script:
     - docker build --pull --build-arg VERSION=$CI_COMMIT_SHORT_SHA -t $IMAGE .
     - docker run --rm --entrypoint pi $IMAGE --version
@@ -44,20 +45,13 @@ build-image:
       done
       echo "health: $status"
       test "$status" = healthy
+    # Harbor refuses to serve an image with a critical CVE: find out here, not at
+    # push time. The scan runs in this job because the saved image is too big to
+    # pass to another job as an artifact.
+    - docker create --name trivy $TRIVY_IMAGE >/dev/null
+    - docker cp trivy:/usr/local/bin/trivy /usr/local/bin/trivy
     - docker save $IMAGE -o image.tar
-  after_script:
-    - docker logs pp 2>&1 | tail -50 || true
-  artifacts:
-    paths: [image.tar]
-    expire_in: 1 day
-
-# Harbor refuses to serve an image with a critical CVE: find out here, not at push time.
-scan:
-  stage: image
-  needs: [build-image]
-  image:
-    name: aquasec/trivy:0.74.0
-    entrypoint: [""]
-  script:
     - trivy image --input image.tar --scanners vuln --severity HIGH,CRITICAL
     - trivy image --input image.tar --scanners vuln --severity CRITICAL --exit-code 1
+  after_script:
+    - docker logs pp 2>&1 | tail -50 || true
