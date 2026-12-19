@@ -12,7 +12,7 @@
 FROM node:22-alpine
 
 # pi release baked into the image; bump it to update pi
-ARG PI_VERSION=1.8.0
+ARG PI_VERSION=1.10.0
 # pi-piper release, recorded in the OCI labels
 ARG VERSION=dev
 
@@ -24,13 +24,15 @@ LABEL org.opencontainers.image.title="pi-piper" \
 
 # tini reaps zombies and forwards SIGTERM to node; the rest is what the agent's
 # bash tool commonly reaches for. bash and the GNU tools replace busybox's
-# versions so commands behave as they do on Debian.
-RUN apk add --no-cache \
+# versions so commands behave as they do on Debian. apk upgrade first pulls in
+# Alpine security fixes released since the node base image was built.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache \
       tini bash git openssh-client python3 curl jq ripgrep ca-certificates \
       coreutils findutils grep sed diffutils procps less
 
 # npm 11 no longer bundles cross-spawn (npm 10 ships 7.0.6, a critical CVE);
-# pi 1.8.0 is the first release that depends on cross-spawn 7.1.x.
+# pi 1.8.0 and later depend on cross-spawn 7.1.x.
 RUN npm install -g --ignore-scripts npm@11.21.3 \
  && npm install -g --ignore-scripts @earendil-works/pi-coding-agent@${PI_VERSION} \
  && npm cache clean --force
