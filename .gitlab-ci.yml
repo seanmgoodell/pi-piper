@@ -26,6 +26,11 @@ build-image:
   script:
     - docker build --pull --build-arg VERSION=$CI_COMMIT_SHORT_SHA -t $IMAGE .
     - docker run --rm --entrypoint pi $IMAGE --version
+    # no npm in the image; pnpm (a native binary) installs pi's packages instead
+    - docker run --rm --entrypoint sh $IMAGE -c '! command -v npm && ! command -v npx && pnpm --version'
+    - |
+      docker run --rm $IMAGE sh -c 'grep -q pnpm ~/.pi/agent/settings.json &&
+        pi install npm:pi-web-access && pi list | grep -q pi-web-access && pi remove npm:pi-web-access'
     - docker run -d --name pp $IMAGE
     - |
       for i in $(seq 30); do

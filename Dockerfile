@@ -13,6 +13,8 @@ FROM node:22-alpine
 
 # pi release baked into the image; bump it to update pi
 ARG PI_VERSION=1.10.0
+# pnpm stands in for npm at run time (see below)
+ARG PNPM_VERSION=12.30.1
 # pi-piper release, recorded in the OCI labels
 ARG VERSION=dev
 
@@ -31,11 +33,18 @@ RUN apk upgrade --no-cache \
       tini bash git openssh-client python3 curl jq ripgrep ca-certificates \
       coreutils findutils grep sed diffutils procps less
 
-# npm 11 no longer bundles cross-spawn (npm 10 ships 7.0.6, a critical CVE);
-# pi 1.8.0 and later depend on cross-spawn 7.1.x.
-RUN npm install -g --ignore-scripts npm@11.21.3 \
- && npm install -g --ignore-scripts @earendil-works/pi-coding-agent@${PI_VERSION} \
- && npm cache clean --force
+# npm installs pi and pnpm, then is removed in the same layer. Every npm
+# release bundles a tar 7 with unfixed CVEs (the fixes are only in tar 8, which
+# npm can't use), and nothing needs npm at run time: pi installs its packages
+# with pnpm (docker/entrypoint.sh sets pi's npmCommand), and pnpm serves the
+# agent for JavaScript projects. pnpm is a native binary: of all the install
+# scripts, only its own runs, to put that binary in place of the placeholder
+# bins (Node's spawn() can't run the shebang-less placeholder: ENOEXEC).
+RUN npm install -g --ignore-scripts \
+      @earendil-works/pi-coding-agent@${PI_VERSION} pnpm@${PNPM_VERSION} \
+ && node /usr/local/lib/node_modules/pnpm/install.js \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx \
+      /root/.npm /tmp/*
 
 # The base image ships a "node" user and group at uid/gid 1000: rename them to
 # "pi" (and move the home directory) instead of creating a second 1000.
@@ -49,6 +58,7 @@ RUN apk add --no-cache --virtual .user-tools shadow \
 WORKDIR /app
 COPY --chown=root:root package.json server.mjs index.html ./
 COPY --chown=root:root assets ./assets
+COPY --chown=root:root --chmod=0755 docker/entrypoint.sh /usr/local/bin/pi-piper-entrypoint
 
 ENV HOME=/home/pi \
     PI_GUI_HOST=0.0.0.0 \
@@ -64,5 +74,5 @@ EXPOSE 4747
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
   CMD curl -fsS http://127.0.0.1:4747/healthz || exit 1
 
-ENTRYPOINT ["tini", "--"]
+ENTRYPOINT ["tini", "--", "pi-piper-entrypoint"]
 CMD ["node", "/app/server.mjs"]
