@@ -42,7 +42,7 @@ import {
   readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSync, renameSync,
   realpathSync, openSync, readSync, closeSync, createReadStream,
 } from "node:fs";
-import { dirname, resolve, join, relative, isAbsolute } from "node:path";
+import { dirname, basename, resolve, join, relative, isAbsolute } from "node:path";
 import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
@@ -122,6 +122,13 @@ function expand(p) {
   if (p?.startsWith("~/")) return join(homedir(), p.slice(2));
   return resolve(p || ".");
 }
+// Why a session can't run in this folder, or null. Checked before a session is created
+// or moved: spawn() with a missing cwd fails as "spawn pi ENOENT", which reads as if pi
+// were not installed, and the bad path used to land in sessions.json and recent projects.
+function dirError(p) {
+  try { return statSync(p).isDirectory() ? null : "not a folder: " + p; }
+  catch { return "no such folder: " + p; }
+}
 // unguessable: a session id is part of what a request needs to drive pi
 const makeSid = () => randomUUID();
 
@@ -175,8 +182,10 @@ function startPi(sess) {
   pi.on("error", (e) => {
     if (sess.pi !== pi) return; // superseded by a restart
     sess.piAlive = false;
-    failPending(sess, `pi failed to start: ${e.message}`); // "exit" may never follow a spawn error
-    broadcast(sess, { type: "pi_spawn_error", error: e.message });
+    const hint = e.code === "ENOENT" ? ` ("${PI_BIN}" not found: install pi or set PI_BIN)` : "";
+    console.error(`pi-piper: pi failed to start in ${sess.cwd}: ${e.message}${hint}`);
+    failPending(sess, `pi failed to start: ${e.message}${hint}`); // "exit" may never follow a spawn error
+    broadcast(sess, { type: "pi_spawn_error", error: e.message + hint });
   });
   pi.on("exit", (code, sig) => {
     if (sess.pi !== pi) return; // superseded by a restart — ignore the old child's exit
@@ -316,7 +325,22 @@ function mimeFor(name) {
 // /api/file and /api/download read only inside an open session's folder (or the temp dir),
 // so a stray request can't pull ~/.ssh or ~/.pi/agent/auth.json. Symlinks are resolved
 // first so a link inside a project can't point back out. PI_GUI_PEEK_ANYWHERE=1 opts out.
-function realOrSelf(p) { try { return realpathSync(p); } catch { return resolve(p); } }
+// Resolve symlinks in the deepest part of the path that exists. A missing file under a
+// symlinked folder (macOS: /var -> /private/var, so the temp dir) is then still judged by
+// where it would really be, and gets "no such file" rather than a 403.
+function realOrSelf(p) {
+  let cur = resolve(p);
+  const rest = [];
+  for (;;) {
+    try { return join(realpathSync(cur), ...rest); }
+    catch {
+      const up = dirname(cur);
+      if (up === cur) return resolve(p);
+      rest.unshift(basename(cur));
+      cur = up;
+    }
+  }
+}
 function isInside(child, parent) {
   const rel = relative(parent, child);
   return rel === "" || (!!rel && !rel.startsWith("..") && !isAbsolute(rel));
@@ -507,6 +531,8 @@ const server = http.createServer(async (req, res) => {
     if (req.method === "POST" && u.pathname === "/api/sessions") {
       const t = await readJson(req);
       if (!t) { sendJson(res, 400, { error: "invalid JSON body" }); return; }
+      const bad = dirError(t.cwd ? expand(t.cwd) : DEFAULT_CWD);
+      if (bad) { sendJson(res, 400, { error: bad }); return; }
       const sess = createSession(t.cwd || null, t.name || null);
       if (!sess) { sendJson(res, 409, { error: `session limit reached (${MAX_SESSIONS})` }); return; }
       sendJson(res, 200, infoOf(sess));
@@ -528,6 +554,8 @@ const server = http.createServer(async (req, res) => {
       if (!t) { sendJson(res, 400, { error: "invalid JSON body" }); return; }
       const sess = t.sid ? sessions.get(t.sid) : sessions.values().next().value;
       if (!sess) { sendJson(res, 404, { error: "no session" }); return; }
+      const bad = t.cwd ? dirError(expand(t.cwd)) : null;
+      if (bad) { sendJson(res, 400, { error: bad }); return; }
       if (t.cwd) {
         sess.cwd = expand(t.cwd);
         sess.sessionFile = null; // different project → fresh conversation
@@ -547,6 +575,8 @@ const server = http.createServer(async (req, res) => {
         "Content-Type": "text/event-stream",
         "Cache-Control": "no-cache",
         Connection: "keep-alive",
+        "X-Accel-Buffering": "no", // nginx: pass events through as they come, don't buffer
+
       });
       res.write("retry: 2000\n\n");
       sess.clients.add(res);
@@ -628,7 +658,12 @@ server.listen(PORT, HOST, () => {
       `  reach it gets a shell via bash mode and the agent's tools. Run it only behind a reverse proxy that authenticates.`);
   }
   // restore previous sessions (or start one fresh)
-  const saved = loadSavedSessions();
+  // a project folder deleted or unmounted since the last run is dropped, not respawned
+  const saved = loadSavedSessions().filter((e) => {
+    const bad = dirError(e.cwd);
+    if (bad) console.warn(`pi-piper: not restoring a session: ${bad}`);
+    return !bad;
+  });
   if (saved.length) {
     for (const e of saved.slice(0, MAX_SESSIONS)) {
       // resume only if the session file still exists; otherwise fresh in the same cwd

@@ -353,6 +353,19 @@ async function main() {
   const entries = stubLogEntries(stubLog);
   check("close: child saw orderly stdin shutdown (stdin-end logged)", entries.some((e) => e.pid === cs3.json?.pid && e.event === "stdin-end"), `entries for pid ${cs3.json?.pid}: ` + JSON.stringify(entries.filter((e) => e.pid === cs3.json?.pid)));
 
+  // ---- a missing project folder is refused up front ----
+  const nSess = (await req("GET", "/api/sessions")).json.length;
+  const ghost = join(tmp, "no-such-project");
+  const badCreate = await req("POST", "/api/sessions", { body: { cwd: ghost } });
+  check("sessions: missing folder → 400, no session created", badCreate.status === 400 && /no such folder/.test(badCreate.json?.error || "") && (await req("GET", "/api/sessions")).json.length === nSess, JSON.stringify(badCreate.json));
+  writeFileSync(join(tmp, "a-file"), "x");
+  const fileCreate = await req("POST", "/api/sessions", { body: { cwd: join(tmp, "a-file") } });
+  check("sessions: a file as the folder → 400", fileCreate.status === 400 && /not a folder/.test(fileCreate.json?.error || ""), JSON.stringify(fileCreate.json));
+  check("sessions: refused folder not added to recent projects", !(existsSync(join(tmp, "projects.json")) ? readFileSync(join(tmp, "projects.json"), "utf8") : "").includes(ghost));
+  const badRestart = await req("POST", "/api/restart", { body: { sid: s0.sid, cwd: ghost } });
+  const s0After = (await req("GET", "/api/sessions")).json.find((x) => x.sid === s0.sid);
+  check("restart: missing folder → 400, session keeps its folder and pi", badRestart.status === 400 && s0After?.cwd !== ghost && s0After?.running === true, JSON.stringify({ r: badRestart.json, s0After }));
+
   // ---- dirs + file endpoints ----
   mkdirSync(join(tmp, "subdir1"));
   mkdirSync(join(tmp, ".hiddendir"));
