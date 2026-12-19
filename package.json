@@ -5,7 +5,7 @@
   "private": true,
   "license": "MIT",
   "repository": "git+https://github.com/seanmgoodell/pi-piper.git",
-  "engines": { "node": ">=18" },
+  "engines": { "node": ">=22.19" },
   "scripts": {
     "start": "node server.mjs",
     "test": "node test/smoke.mjs",
