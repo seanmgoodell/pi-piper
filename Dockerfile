@@ -24,8 +24,10 @@ LABEL org.opencontainers.image.title="pi-piper" \
 
 # tini reaps zombies and forwards SIGTERM to node; the rest is what the agent's
 # bash tool commonly reaches for. bash and the GNU tools replace busybox's
-# versions so commands behave as they do on Debian.
-RUN apk add --no-cache \
+# versions so commands behave as they do on Debian. apk upgrade first pulls in
+# Alpine security fixes released since the node base image was built.
+RUN apk upgrade --no-cache \
+ && apk add --no-cache \
       tini bash git openssh-client python3 curl jq ripgrep ca-certificates \
       coreutils findutils grep sed diffutils procps less
 
