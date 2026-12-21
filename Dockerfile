@@ -6,10 +6,11 @@
 # pi-piper has no authentication. Run the container behind a reverse proxy that
 # authenticates; see "Run in a container" in the README.
 
-# pi needs Node >= 22.19. Alpine rather than Debian: bookworm and trixie both
+# pi needs Node >= 22.19; the image runs Node 26, the current LTS (supported
+# until April 2029). Alpine rather than Debian: bookworm and trixie both
 # carry a critical openssh-client CVE with no Debian fix, and Harbor refuses to
 # serve images with critical CVEs.
-FROM node:22-alpine
+FROM node:26-alpine
 
 # pi release baked into the image; bump it to update pi
 ARG PI_VERSION=1.10.0

@@ -2,10 +2,16 @@ stages:
   - test
   - image
 
+# Node 22.19 is the minimum in package.json engines; Node 26 is what the
+# image ships.
 test:
   stage: test
-  image: node:22
+  image: node:$NODE
+  parallel:
+    matrix:
+      - NODE: ["22", "26"]
   script:
+    - node --version
     - npm test
 
 # Build the container image, then prove it works: pi is installed, the server
