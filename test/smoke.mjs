@@ -20,9 +20,10 @@ const PORT = 47711;
 const BASE = `http://127.0.0.1:${PORT}`;
 
 const results = [];
-// Appended to index.html's KW/LANG table by the ReDoS check: tries every string and
-// comment pattern on an opener followed by 60 repeats of an awkward piece, and reports
-// the slowest. A backtracking-prone pattern takes seconds to forever here.
+// Appended to index.html's highlighter (KW/LANG/highlight) by the ReDoS check: tries
+// every string and comment pattern on an opener followed by 60 repeats of an awkward
+// piece, then highlight() on many repeated unclosed openers, and reports the slowest.
+// A backtracking-prone pattern takes seconds to forever here.
 const REDOS_PROBE = String.raw`
 const openers = ["${"`"}", '"', "'", '"""', "'''", "/*", "--", "#"];
 const pieces = ["${"$"}{a}", "\\a", "''", "a", "$", "{}", '\\"', "\n", "*", "${"$"}{"];
@@ -33,6 +34,15 @@ for (const [name, l] of Object.entries(LANG)) for (const re of [l.str, l.com]) {
     const t = Date.now(); re.test(s); const ms = Date.now() - t;
     if (ms > worst) { worst = ms; where = name + " " + re.source.slice(0, 40) + " on " + JSON.stringify(s.slice(0, 12)); }
   }
+}
+// One opener is a single match attempt; the highlighter's global scan retries at every
+// opener, so a pattern that scans to the end and fails costs O(n²) over n of them.
+// Escaped quotes (backslash + any quote) make every quote an opener whose scan escapes
+// past the rest of the line.
+for (const name of Object.keys(LANG)) for (const o of [...openers, "${"`$"}{", '\\"', "\\'", "\\${"`"}"]) {
+  const s = (o + "a").repeat(40000);
+  const t = Date.now(); highlight(s, name); const ms = Date.now() - t;
+  if (ms > worst) { worst = ms; where = name + " highlight() on 40000 x " + JSON.stringify(o + "a"); }
 }
 console.log(JSON.stringify({ worst, where }));
 `;
@@ -506,17 +516,17 @@ async function main() {
   check("themes: no hard-coded colours outside the theme blocks", !stray.length, stray.slice(0, 3).join(" | "));
 
   // ---- syntax-highlighter patterns stay linear on unterminated strings (ReDoS) ----
-  // Runs the KW/LANG table from index.html in a child with a hard timeout: an
+  // Runs the highlighter from index.html in a child with a hard timeout: an
   // exponential pattern hangs instead of failing, so the timeout is the failure.
   {
-    const kw = html.slice(html.indexOf("const KW = {"), html.indexOf("const LANG = {"));
-    const langStart = html.indexOf("const LANG = {");
-    const lang = html.slice(langStart, html.indexOf("\n};", langStart) + 3);
+    const escAt = html.indexOf("const esc =");
+    const escLine = html.slice(escAt, html.indexOf("\n", escAt) + 1);
+    const hl = html.slice(html.indexOf("const KW = {"), html.indexOf("const langOfPath"));
     const probe = join(tmp, "redos-probe.mjs");
-    writeFileSync(probe, kw + lang + REDOS_PROBE);
+    writeFileSync(probe, escLine + hl + REDOS_PROBE);
     const r = spawnSync("node", [probe], { encoding: "utf8", timeout: 15000 });
     let out = null; try { out = JSON.parse(r.stdout); } catch {}
-    check("highlighter: every pattern stays fast on unterminated strings (no ReDoS)", r.status === 0 && out && out.worst < 250, r.error ? "timed out: a pattern backtracks exponentially" : JSON.stringify(out) + (r.stderr || "").slice(0, 200));
+    check("highlighter: every pattern stays fast on unterminated and repeated openers (no ReDoS)", r.status === 0 && out && out.worst < 250, r.error ? "timed out: a pattern backtracks exponentially or rescans quadratically" : JSON.stringify(out) + (r.stderr || "").slice(0, 200));
   }
 
   // ---- boot restore: kill the server, restart it, sessions come back ----
