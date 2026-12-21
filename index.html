@@ -732,19 +732,24 @@ const KW = {
   yaml: "true|false|null|yes|no",
 };
 // Each pattern's alternatives must not overlap (a character matchable two ways makes
-// an unclosed string backtrack exponentially and freeze the tab); test/smoke.mjs times
-// every pattern against unterminated input.
+// an unclosed string backtrack exponentially and freeze the tab). No pattern may scan
+// past a point a later match attempt would rescan, or n unclosed openers cost O(n²):
+// so an unclosed comment or string never fails, it runs to the end instead (end of
+// line via `$`, which relies on highlight()'s "m" flag, or end of input via
+// (?![\s\S])), and `${` stops at a backtick. No capturing groups: highlight() maps
+// match groups to token classes by index.
+// test/smoke.mjs times every pattern against unterminated input, once and repeated.
 const LANG = {
-  js:  { kw: KW.js,  com: /\/\/[^\n]*|\/\*[\s\S]*?\*\//, str: /`(?:\\[\s\S]|\$\{[^}]*\}|\$(?!\{)|[^`\\$])*`|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/ },
-  ts:  { kw: KW.js,  com: /\/\/[^\n]*|\/\*[\s\S]*?\*\//, str: /`(?:\\[\s\S]|\$\{[^}]*\}|\$(?!\{)|[^`\\$])*`|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/ },
-  py:  { kw: KW.py,  com: /#[^\n]*/, str: /"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/ },
-  sh:  { kw: KW.sh,  com: /#[^\n]*/, str: /"(?:\\.|[^"\\])*"|'[^'\n]*'/ },
-  go:  { kw: KW.go,  com: /\/\/[^\n]*|\/\*[\s\S]*?\*\//, str: /`[^`]*`|"(?:\\.|[^"\\\n])*"|'[^'\n]*'/ },
-  rs:  { kw: KW.rs,  com: /\/\/[^\n]*|\/\*[\s\S]*?\*\//, str: /"(?:\\.|[^"\\\n])*"|'\\?[a-zA-Z]?'?/ },
-  sql: { kw: KW.sql, com: /--[^\n]*/, str: /'([^'\n]|'')*'/ },
-  css: { kw: KW.css, com: /\/\*[\s\S]*?\*\//, str: /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/ },
-  yaml:{ kw: KW.yaml, com: /#[^\n]*/, str: /"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/ },
-  json:{ kw: "", com: /$^/, str: /"(?:\\.|[^"\\])*"/ },
+  js:  { kw: KW.js,  com: /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|(?![\s\S]))/, str: /`(?:\\[\s\S]|\$\{[^}`]*\}|\$(?!\{)|[^`\\$])*(?:`|(?=\$\{)|\\?(?![\s\S]))|"(?:\\.|[^"\\\n])*(?:"|\\?$)|'(?:\\.|[^'\\\n])*(?:'|\\?$)/ },
+  ts:  { kw: KW.js,  com: /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|(?![\s\S]))/, str: /`(?:\\[\s\S]|\$\{[^}`]*\}|\$(?!\{)|[^`\\$])*(?:`|(?=\$\{)|\\?(?![\s\S]))|"(?:\\.|[^"\\\n])*(?:"|\\?$)|'(?:\\.|[^'\\\n])*(?:'|\\?$)/ },
+  py:  { kw: KW.py,  com: /#[^\n]*/, str: /"""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*(?:"|\\?$)|'(?:\\.|[^'\\\n])*(?:'|\\?$)/ },
+  sh:  { kw: KW.sh,  com: /#[^\n]*/, str: /"(?:\\[\s\S]|[^"\\])*(?:"|\\?(?![\s\S]))|'[^'\n]*'/ },
+  go:  { kw: KW.go,  com: /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|(?![\s\S]))/, str: /`[^`]*`|"(?:\\.|[^"\\\n])*(?:"|\\?$)|'[^'\n]*'/ },
+  rs:  { kw: KW.rs,  com: /\/\/[^\n]*|\/\*[\s\S]*?(?:\*\/|(?![\s\S]))/, str: /"(?:\\.|[^"\\\n])*(?:"|\\?$)|'\\?[a-zA-Z]?'?/ },
+  sql: { kw: KW.sql, com: /--[^\n]*/, str: /'(?:[^'\n]|'')*'/ },
+  css: { kw: KW.css, com: /\/\*[\s\S]*?(?:\*\/|(?![\s\S]))/, str: /"(?:\\.|[^"\\\n])*(?:"|\\?$)|'(?:\\.|[^'\\\n])*(?:'|\\?$)/ },
+  yaml:{ kw: KW.yaml, com: /#[^\n]*/, str: /"(?:\\.|[^"\\\n])*(?:"|\\?$)|'(?:\\.|[^'\\\n])*(?:'|\\?$)/ },
+  json:{ kw: "", com: /$^/, str: /"(?:\\[\s\S]|[^"\\])*(?:"|\\?(?![\s\S]))/ },
 };
 const ALIAS = { javascript:"js", typescript:"ts", python:"py", bash:"sh", shell:"sh", zsh:"sh",
   rust:"rs", golang:"go", yml:"yaml", htm:"html", xml:"html", plain:"txt", text:"txt", diff:"diff", patch:"diff" };
