@@ -20,21 +20,36 @@ $HelperPs1  = Join-Path $InstallDir "pi-piper.ps1"
 $HelperCmd  = Join-Path $InstallDir "pi-piper.cmd"
 
 function Find-Runtime {
-  if (Get-Command docker -ErrorAction SilentlyContinue) { return "docker" }
-  if (Get-Command podman -ErrorAction SilentlyContinue) { return "podman" }
+  if ($env:PI_PIPER_RUNTIME) {
+    if (-not (Get-Command $env:PI_PIPER_RUNTIME -ErrorAction SilentlyContinue)) {
+      Write-Error "PI_PIPER_RUNTIME=$($env:PI_PIPER_RUNTIME) not found in PATH."
+      exit 1
+    }
+    & $env:PI_PIPER_RUNTIME info *> $null
+    if ($LASTEXITCODE -ne 0) {
+      Write-Error "$($env:PI_PIPER_RUNTIME) is not running. Start it and re-run this installer."
+      exit 1
+    }
+    return $env:PI_PIPER_RUNTIME
+  }
+  foreach ($cand in @("docker", "podman")) {
+    if (Get-Command $cand -ErrorAction SilentlyContinue) {
+      & $cand info *> $null
+      if ($LASTEXITCODE -eq 0) { return $cand }
+    }
+  }
   return $null
 }
 
 # ---- 1. Verify Docker or Podman ----
 $rt = Find-Runtime
 if (-not $rt) {
+  $found = @("docker", "podman") | Where-Object { Get-Command $_ -ErrorAction SilentlyContinue }
+  if ($found.Count -gt 0) {
+    Write-Error "$($found -join ' and ') installed, but not running. Start it and re-run this installer."
+    exit 1
+  }
   Write-Error "Docker Desktop or Podman is required. Install Docker Desktop (https://www.docker.com/products/docker-desktop/) or Podman Desktop (https://podman-desktop.io/), then re-run this installer."
-  exit 1
-}
-
-& $rt info *> $null
-if ($LASTEXITCODE -ne 0) {
-  Write-Error "$rt is installed, but its engine is not running. Start $rt and re-run this installer."
   exit 1
 }
 
@@ -74,6 +89,7 @@ New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
   workspace = $workspace
   container = $Container
   volume    = $Volume
+  runtime   = $rt
 } | ConvertTo-Json | Set-Content -Path $ConfigFile -Encoding UTF8
 
 # ---- 5. Install the `pi-piper` CLI helper ----
@@ -94,7 +110,10 @@ if (-not (Test-Path $ConfigFile)) {
 }
 $cfg = Get-Content $ConfigFile -Raw | ConvertFrom-Json
 
-$rt = if (Get-Command docker -ErrorAction SilentlyContinue) { "docker" }
+$rt = if ($cfg.runtime -and (Get-Command $cfg.runtime -ErrorAction SilentlyContinue)) { $cfg.runtime }
+      elseif ((Get-Command docker -ErrorAction SilentlyContinue) -and (& docker info *> $null; $LASTEXITCODE -eq 0)) { "docker" }
+      elseif ((Get-Command podman -ErrorAction SilentlyContinue) -and (& podman info *> $null; $LASTEXITCODE -eq 0)) { "podman" }
+      elseif (Get-Command docker -ErrorAction SilentlyContinue) { "docker" }
       elseif (Get-Command podman -ErrorAction SilentlyContinue) { "podman" }
       else { Write-Error "Neither docker nor podman found in PATH."; exit 1 }
 

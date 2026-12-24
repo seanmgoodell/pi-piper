@@ -32,17 +32,38 @@ esac
 
 # ---- 1. Find a working container runtime ----
 detect_runtime() {
-  if command -v docker >/dev/null 2>&1; then
-    printf 'docker'
-  elif command -v podman >/dev/null 2>&1; then
-    printf 'podman'
-  else
-    printf ''
+  if [ -n "${PI_PIPER_RUNTIME:-}" ]; then
+    command -v "$PI_PIPER_RUNTIME" >/dev/null 2>&1 || die "PI_PIPER_RUNTIME=$PI_PIPER_RUNTIME not found in PATH"
+    "$PI_PIPER_RUNTIME" info >/dev/null 2>&1 || die "$PI_PIPER_RUNTIME is not running. Start it and re-run this installer."
+    printf '%s' "$PI_PIPER_RUNTIME"
+    return 0
   fi
+  if command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    # Fedora's podman-docker shim wraps podman as `docker`; prefer podman directly when present
+    if docker --version 2>/dev/null | grep -qi podman && command -v podman >/dev/null 2>&1; then
+      printf 'podman'
+    else
+      printf 'docker'
+    fi
+    return 0
+  fi
+  if command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
+    printf 'podman'
+    return 0
+  fi
+  printf ''
 }
 
 RT="$(detect_runtime)"
 if [ -z "$RT" ]; then
+  FOUND=""
+  command -v docker >/dev/null 2>&1 && FOUND="docker"
+  if command -v podman >/dev/null 2>&1; then
+    FOUND="${FOUND:+${FOUND} and }podman"
+  fi
+  if [ -n "$FOUND" ]; then
+    die "$FOUND installed, but not running. Start $FOUND and re-run this installer."
+  fi
   warn "Docker or Podman is required to run pi-piper in a container."
   if [ "$OS" = "Darwin" ]; then
     warn "Install OrbStack (https://orbstack.dev) or Docker Desktop (https://www.docker.com/products/docker-desktop/), then re-run this installer."
@@ -50,10 +71,6 @@ if [ -z "$RT" ]; then
     warn "Install Docker Engine (https://docs.docker.com/engine/install/) or Podman, then re-run this installer."
   fi
   exit 1
-fi
-
-if ! "$RT" info >/dev/null 2>&1; then
-  die "$RT is installed, but its daemon is not running. Start $RT and re-run this installer."
 fi
 
 # ---- 2. Load previous config (if updating / re-running) ----
@@ -109,6 +126,7 @@ PORT='$(sq "$PORT")'
 WORKSPACE='$(sq "$WORKSPACE")'
 CONTAINER='$(sq "$CONTAINER")'
 VOLUME='$(sq "$VOLUME")'
+RUNTIME='$(sq "$RT")'
 EOF
 
 # ---- 5. Install the `pi-piper` CLI helper ----
@@ -123,7 +141,13 @@ CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/pi-piper/config"
 . "$CONFIG_FILE"
 
 OS="$(uname -s)"
-if command -v docker >/dev/null 2>&1; then
+if [ -n "${RUNTIME:-}" ] && command -v "$RUNTIME" >/dev/null 2>&1; then
+  RT="$RUNTIME"
+elif command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+  RT="docker"
+elif command -v podman >/dev/null 2>&1 && podman info >/dev/null 2>&1; then
+  RT="podman"
+elif command -v docker >/dev/null 2>&1; then
   RT="docker"
 elif command -v podman >/dev/null 2>&1; then
   RT="podman"
@@ -157,6 +181,11 @@ wait_healthy() {
 
 run_container() {
   "$RT" rm -f "$CONTAINER" >/dev/null 2>&1 || true
+  WS_MOUNT="${WORKSPACE}:/workspace"
+  if [ "$OS" = "Linux" ] && [ "$WORKSPACE" != "$HOME" ] && [ "$WORKSPACE" != "/" ] \
+     && command -v getenforce >/dev/null 2>&1 && [ "$(getenforce 2>/dev/null)" = "Enforcing" ]; then
+    WS_MOUNT="${WORKSPACE}:/workspace:z"
+  fi
   if [ "$RT" = "podman" ] && [ "$OS" = "Linux" ]; then
     "$RT" run -d \
       --name "$CONTAINER" \
@@ -166,7 +195,7 @@ run_container() {
       -e "PI_GUI_PORT=${PORT}" \
       -e "PI_GUI_NOTIFY=0" \
       -v "${VOLUME}:/home/pi" \
-      -v "${WORKSPACE}:/workspace" \
+      -v "$WS_MOUNT" \
       "$IMAGE" >/dev/null
   else
     "$RT" run -d \
@@ -176,7 +205,7 @@ run_container() {
       -e "PI_GUI_PORT=${PORT}" \
       -e "PI_GUI_NOTIFY=0" \
       -v "${VOLUME}:/home/pi" \
-      -v "${WORKSPACE}:/workspace" \
+      -v "$WS_MOUNT" \
       "$IMAGE" >/dev/null
   fi
 }
@@ -254,6 +283,7 @@ PORT='$(sq "$PORT")'
 WORKSPACE='$(sq "$WORKSPACE")'
 CONTAINER='$(sq "$CONTAINER")'
 VOLUME='$(sq "$VOLUME")'
+RUNTIME='$(sq "$RT")'
 EOF
     run_container
     wait_healthy || true
