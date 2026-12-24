@@ -147,6 +147,7 @@ async function main() {
     PI_BIN: join(ROOT, "test", "stub-pi.sh"),
     PI_GUI_NOTIFY: "0",
     PI_GUI_STATE_DIR: tmp, // sessions.json + projects.json — never the user's real state
+    PI_CODING_AGENT_DIR: join(tmp, "agent"), // auth.json / models.json — never ~/.pi/agent
     STUB_LOG: stubLog,
     STUB_SESSION_FILE: stubSessionFile,
     STUB_EXIT_DELAY_MS: "400", // widen the restart-race window deterministically
@@ -472,6 +473,24 @@ async function main() {
   check("download: directory → 400 JSON", dlDir.status === 400 && !!dlDir.json?.error, `status=${dlDir.status}`);
   const preview = await req("GET", `/api/file?path=${encodeURIComponent(bigPath)}`);
   check("file: peek preview still capped at 800 lines", preview.json?.truncated === true && preview.json.content.length < bigHtml.length, JSON.stringify(preview.json?.truncated));
+
+  // ---- providers: API key & custom server configuration (never leaks secrets) ----
+  const p0 = await req("GET", "/api/providers");
+  check("providers: GET /api/providers returns empty lists initially", p0.status === 200 && p0.json?.auth?.length === 0 && p0.json?.custom?.length === 0, JSON.stringify(p0.json));
+  const pBad = await req("POST", "/api/providers/apikey", { body: { provider: "../bad", apiKey: "sk-test" } });
+  check("providers: invalid provider id rejected (400)", pBad.status === 400, `got ${pBad.status}`);
+  const pKey = await req("POST", "/api/providers/apikey", { body: { provider: "anthropic", apiKey: "sk-test-secret-123" } });
+  const pAfterKey = await req("GET", "/api/providers");
+  const authOnDisk = existsSync(join(tmp, "agent", "auth.json")) ? JSON.parse(readFileSync(join(tmp, "agent", "auth.json"), "utf8")) : null;
+  check("providers: API key saved to auth.json and never echoed back", pKey.status === 200 && authOnDisk?.anthropic?.type === "api_key" && authOnDisk?.anthropic?.key === "sk-test-secret-123" && !pAfterKey.text.includes("sk-test-secret-123") && pAfterKey.json?.auth?.some((a) => a.id === "anthropic"), JSON.stringify({ status: pKey.status, auth: pAfterKey.json?.auth }));
+  const pCust = await req("POST", "/api/providers/custom", { body: { provider: "ollama", baseUrl: "http://localhost:11434/v1", api: "openai-completions", models: ["qwen3-coder"] } });
+  const modelsOnDisk = existsSync(join(tmp, "agent", "models.json")) ? JSON.parse(readFileSync(join(tmp, "agent", "models.json"), "utf8")) : null;
+  const settingsOnDisk = existsSync(join(tmp, "agent", "settings.json")) ? JSON.parse(readFileSync(join(tmp, "agent", "settings.json"), "utf8")) : null;
+  check("providers: custom server saved to models.json + default set", pCust.status === 200 && modelsOnDisk?.providers?.ollama?.baseUrl === "http://localhost:11434/v1" && settingsOnDisk?.defaultProvider === "ollama", JSON.stringify({ status: pCust.status, modelsOnDisk }));
+  const pRm1 = await req("POST", "/api/providers/remove", { body: { provider: "anthropic", kind: "auth" } });
+  const pRm2 = await req("POST", "/api/providers/remove", { body: { provider: "ollama", kind: "custom" } });
+  check("providers: remove clears auth and custom entries", pRm1.status === 200 && pRm2.status === 200 && pRm2.json?.auth?.length === 0 && pRm2.json?.custom?.length === 0, JSON.stringify(pRm2.json));
+  ((await req("GET", "/api/sessions")).json ?? []).forEach((s) => { if (s.pid) childPids.add(s.pid); });
 
   // ---- session limit ----
   let saw409 = false;
