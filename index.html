@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>pi-piper</title>
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23171512'/%3E%3Crect x='10' y='15' width='44' height='9' rx='2' fill='%23d97757'/%3E%3Crect x='14' y='15' width='10' height='42' fill='%23d97757'/%3E%3Crect x='42' y='15' width='10' height='42' fill='%23d97757'/%3E%3C/svg%3E">
-<meta name="theme-color" content="#171512">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230c0e14'/%3E%3Crect x='10' y='15' width='44' height='9' rx='2' fill='%2338d9c0'/%3E%3Crect x='14' y='15' width='10' height='42' fill='%2338d9c0'/%3E%3Crect x='42' y='15' width='10' height='42' fill='%2338d9c0'/%3E%3C/svg%3E">
+<meta name="theme-color" content="#0c0e14">
 <script>
 // Theme: chosen in the header, kept in this browser's localStorage. Runs before the
 // stylesheet so the page never flashes the wrong colours.
-const THEMES = ["dark", "light", "midnight", "contrast", "system"];
+const THEMES = ["dark", "nebula", "graphite", "ember", "light", "midnight", "contrast", "system"];
 function applyTheme(choice) {
   if (!THEMES.includes(choice)) choice = "dark";
   const t = choice === "system" ? (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark") : choice;
@@ -30,6 +30,120 @@ addEventListener("DOMContentLoaded", () => applyTheme(themeChoice));
      <html data-theme> by the script just below, before the page paints; "dark" is the
      default and "system" follows the OS (dark or light). */
   :root, [data-theme="dark"] {
+    color-scheme: dark;
+    --bg: #0c0e14;
+    --panel: #131620;
+    --panel2: #1b1f2e;
+    --border: #2a3042;
+    --border-soft: #1d2230;
+    --text: #e8ecf4;
+    --text-soft: #c5cde0;
+    --dim: #8a94ad;
+    --dimmer: #59627a;
+    --accent: #38d9c0;
+    --accent-dim: #1f7a6d;
+    --on-accent: #081214;
+    --ok: #5ee39c;
+    --err: #f87171;
+    --err-bg: #261419;
+    --err-border: #5c2832;
+    --warn: #fbbf24;
+    --warn-border: #664d19;
+    --queue-bg: #141c29;
+    --queue-border: #2b4162;
+    --queue-text: #8ec5fc;
+    --queue-dim: #5d7fa6;
+    --selection: #214052;
+    --scroll: #2c3347;
+    --scrim: #000b;
+    --shadow: #0009;
+    --shadow-lg: #000c;
+    --code-bg: #090b10;
+    --tok-kw: #c084fc;
+    --tok-str: #7dd3fc;
+    --tok-com: #64748b;
+    --tok-num: #fbbf24;
+    --tok-fn: #38d9c0;
+    --tok-add: #5ee39c;
+    --tok-del: #f87171;
+  }
+  [data-theme="nebula"] {
+    color-scheme: dark;
+    --bg: #0e1017;
+    --panel: #151824;
+    --panel2: #1e2233;
+    --border: #2c3147;
+    --border-soft: #1f2336;
+    --text: #eaedf7;
+    --text-soft: #c7cde3;
+    --dim: #8c93b0;
+    --dimmer: #5c6380;
+    --accent: #818cf8;
+    --accent-dim: #474e96;
+    --on-accent: #0b0d17;
+    --ok: #6ee7b7;
+    --err: #fb7185;
+    --err-bg: #28141c;
+    --err-border: #5e293b;
+    --warn: #fcd34d;
+    --warn-border: #66521c;
+    --queue-bg: #171b2d;
+    --queue-border: #333b66;
+    --queue-text: #a5b4fc;
+    --queue-dim: #6b74a8;
+    --selection: #2c3259;
+    --scroll: #2f354d;
+    --scrim: #000b;
+    --shadow: #0009;
+    --shadow-lg: #000c;
+    --code-bg: #0a0c12;
+    --tok-kw: #d8b4fe;
+    --tok-str: #93c5fd;
+    --tok-com: #646d8a;
+    --tok-num: #fcd34d;
+    --tok-fn: #a5b4fc;
+    --tok-add: #6ee7b7;
+    --tok-del: #fb7185;
+  }
+  [data-theme="graphite"] {
+    color-scheme: dark;
+    --bg: #0d0f12;
+    --panel: #14171c;
+    --panel2: #1c2028;
+    --border: #282d36;
+    --border-soft: #1c2027;
+    --text: #e6eaf0;
+    --text-soft: #c2c8d2;
+    --dim: #87909e;
+    --dimmer: #58606d;
+    --accent: #56c2ff;
+    --accent-dim: #266a94;
+    --on-accent: #071118;
+    --ok: #5ee39c;
+    --err: #f87171;
+    --err-bg: #261417;
+    --err-border: #5c282f;
+    --warn: #fbbf24;
+    --warn-border: #664d19;
+    --queue-bg: #141c24;
+    --queue-border: #294157;
+    --queue-text: #8cd3ff;
+    --queue-dim: #5c829c;
+    --selection: #1f3c52;
+    --scroll: #2b303a;
+    --scrim: #000b;
+    --shadow: #0009;
+    --shadow-lg: #000c;
+    --code-bg: #090b0d;
+    --tok-kw: #c4b5fd;
+    --tok-str: #7dd3fc;
+    --tok-com: #657080;
+    --tok-num: #fbbf24;
+    --tok-fn: #56c2ff;
+    --tok-add: #5ee39c;
+    --tok-del: #f87171;
+  }
+  [data-theme="ember"] {
     color-scheme: dark;
     --bg: #171512;
     --panel: #1f1d19;
@@ -706,7 +820,10 @@ addEventListener("DOMContentLoaded", () => applyTheme(themeChoice));
   <select id="model" title="Model"></select>
   <select id="thinking" title="Thinking level"></select>
   <select id="theme" title="Theme" aria-label="Theme">
-    <option value="dark">Dark</option>
+    <option value="dark">Dark (Orbital Teal)</option>
+    <option value="nebula">Nebula Indigo</option>
+    <option value="graphite">Graphite Ice</option>
+    <option value="ember">Ember</option>
     <option value="light">Light</option>
     <option value="midnight">Midnight</option>
     <option value="contrast">High contrast</option>

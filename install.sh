@@ -375,10 +375,10 @@ else
   mkdir -p "$ICON_DIR" "$APP_DIR"
   cat > "$ICON_DIR/pi-piper.svg" <<'SVG_EOF'
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#171512"/>
-  <rect x="10" y="15" width="44" height="9" rx="2" fill="#d97757"/>
-  <rect x="14" y="15" width="10" height="42" fill="#d97757"/>
-  <rect x="42" y="15" width="10" height="42" fill="#d97757"/>
+  <rect width="64" height="64" rx="14" fill="#0c0e14"/>
+  <rect x="10" y="15" width="44" height="9" rx="2" fill="#38d9c0"/>
+  <rect x="14" y="15" width="10" height="42" fill="#38d9c0"/>
+  <rect x="42" y="15" width="10" height="42" fill="#38d9c0"/>
 </svg>
 SVG_EOF
   cat > "$APP_DIR/pi-piper.desktop" <<DESKTOP_EOF
