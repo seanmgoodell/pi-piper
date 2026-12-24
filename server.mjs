@@ -688,13 +688,29 @@ async function handle(req, res) {
       const modelsList = (Array.isArray(t.models) ? t.models : [])
         .map((m) => String(typeof m === "string" ? m : m?.id || "").trim())
         .filter(Boolean);
+      const reasoning = t.reasoning === true;
+      const vision = t.vision === true;
+      const ctxWin = Number(t.contextWindow);
+      const maxTok = Number(t.maxTokens);
       if (!PROVIDER_ID_RE.test(provider)) { sendJson(res, 400, { error: "invalid provider id" }); return; }
       if (!baseUrl) { sendJson(res, 400, { error: "baseUrl must be an http:// or https:// URL" }); return; }
       if (!ALLOWED_APIS.has(api)) { sendJson(res, 400, { error: "unsupported api type: " + api }); return; }
       if (!modelsList.length) { sendJson(res, 400, { error: "at least one model id is required" }); return; }
       const cur = readJsonObj(MODELS_FILE);
       if (!cur.providers || typeof cur.providers !== "object" || Array.isArray(cur.providers)) cur.providers = {};
-      cur.providers[provider] = { baseUrl, api, apiKey, models: [...new Set(modelsList)].map((id) => ({ id })) };
+      cur.providers[provider] = {
+        baseUrl,
+        api,
+        apiKey,
+        models: [...new Set(modelsList)].map((id) => {
+          const m = { id };
+          if (reasoning) m.reasoning = true;
+          if (vision) m.input = ["text", "image"];
+          if (Number.isInteger(ctxWin) && ctxWin > 0) m.contextWindow = ctxWin;
+          if (Number.isInteger(maxTok) && maxTok > 0) m.maxTokens = maxTok;
+          return m;
+        }),
+      };
       writeJsonAtomic(MODELS_FILE, cur, 0o600);
       // Set defaultProvider/defaultModel if none is set yet so first-run picks it up automatically
       const settings = readJsonObj(SETTINGS_FILE);

@@ -780,6 +780,9 @@ addEventListener("DOMContentLoaded", () => applyTheme(themeChoice));
   .pactions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
   .pactions .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
   .pactions .btn.primary:hover { opacity: .9; }
+  .pchecks { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; font-size: 12.5px; color: var(--text-soft); }
+  .pchecks label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+  .pchecks input[type="checkbox"] { width: auto; accent-color: var(--accent); margin: 0; }
   .pcmd {
     display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px;
     background: var(--code-bg); border: 1px solid var(--border);
@@ -926,6 +929,7 @@ addEventListener("DOMContentLoaded", () => applyTheme(themeChoice));
             <option value="openai">OpenAI (GPT)</option>
             <option value="google">Google (Gemini)</option>
             <option value="openrouter">OpenRouter</option>
+            <option value="__ollama_cloud">Ollama Cloud (ollama.com)</option>
             <option value="groq">Groq</option>
             <option value="xai">xAI (Grok)</option>
             <option value="mistral">Mistral</option>
@@ -985,6 +989,20 @@ addEventListener("DOMContentLoaded", () => applyTheme(themeChoice));
             <span class="phint" id="pFetchStatus" style="flex:1"></span>
           </div>
           <textarea id="pCustModels" rows="2" placeholder="e.g. qwen3-coder, llama3.3" spellcheck="false"></textarea>
+        </div>
+        <div class="prow">
+          <div class="pfield">
+            <label for="pCustCtx">Context window (tokens)</label>
+            <input id="pCustCtx" type="number" min="1024" step="1024" placeholder="128000 (default)" />
+          </div>
+          <div class="pfield">
+            <label for="pCustMaxTok">Max output tokens</label>
+            <input id="pCustMaxTok" type="number" min="256" step="256" placeholder="16384 (default)" />
+          </div>
+        </div>
+        <div class="pchecks">
+          <label><input type="checkbox" id="pCustReasoning" /> Supports thinking / reasoning</label>
+          <label><input type="checkbox" id="pCustVision" /> Supports images (vision)</label>
         </div>
         <div class="pactions">
           <button class="btn primary" id="pSaveCustom">Save &amp; Connect</button>
@@ -2655,6 +2673,7 @@ function applyPreset(kind) {
     $("pCustId").value = "ollama-cloud";
     $("pCustUrl").value = "https://ollama.com/v1";
     $("pCustApi").value = "openai-completions";
+    $("pCustReasoning").checked = true;
     $("pCustHint").textContent = "Paste your Ollama Cloud API key below, then click Fetch models.";
   } else if (kind === "lmstudio") {
     $("pCustId").value = "lmstudio";
@@ -2740,13 +2759,21 @@ $("pClose").onclick = closeProviders;
 $("provOverlay").onclick = (e) => { if (e.target.id === "provOverlay") closeProviders(); };
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeProviders(); });
 
+function selectProviderTab(name) {
+  document.querySelectorAll(".ptab").forEach((x) => x.classList.toggle("on", x.dataset.ptab === name));
+  document.querySelectorAll(".ppane").forEach((p) => p.classList.toggle("on", p.id === "ppane-" + name));
+}
 document.querySelectorAll(".ptab").forEach((b) => {
-  b.onclick = () => {
-    document.querySelectorAll(".ptab").forEach((x) => x.classList.toggle("on", x === b));
-    document.querySelectorAll(".ppane").forEach((p) => p.classList.toggle("on", p.id === "ppane-" + b.dataset.ptab));
-  };
+  b.onclick = () => selectProviderTab(b.dataset.ptab);
 });
 $("pApiProv").onchange = () => {
+  if ($("pApiProv").value === "__ollama_cloud") {
+    $("pApiProv").value = "anthropic";
+    selectProviderTab("custom");
+    applyPreset("ollama-cloud");
+    $("pCustKey").focus();
+    return;
+  }
   $("pApiCustomWrap").style.display = $("pApiProv").value === "__custom" ? "flex" : "none";
 };
 document.querySelectorAll(".ppresets button").forEach((b) => {
@@ -2802,6 +2829,10 @@ $("pSaveCustom").onclick = async () => {
   const api = $("pCustApi").value;
   const apiKey = $("pCustKey").value.trim();
   const modelsList = $("pCustModels").value.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
+  const contextWindow = Number($("pCustCtx").value) || undefined;
+  const maxTokens = Number($("pCustMaxTok").value) || undefined;
+  const reasoning = $("pCustReasoning").checked;
+  const vision = $("pCustVision").checked;
   if (!provider) { toast("enter a provider name", "warn"); return; }
   if (!baseUrl) { toast("enter a server base URL", "warn"); return; }
   if (!modelsList.length) { toast("fetch or enter at least one model ID", "warn"); return; }
@@ -2810,7 +2841,7 @@ $("pSaveCustom").onclick = async () => {
   try {
     const r = await fetch("/api/providers/custom", {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ provider, baseUrl, api, apiKey, models: modelsList }),
+      body: JSON.stringify({ provider, baseUrl, api, apiKey, models: modelsList, contextWindow, maxTokens, reasoning, vision }),
     }).then((x) => x.json());
     if (!r.success) { toast(r.error || "failed to save provider", "error"); return; }
     toast(`connected ${provider} (${modelsList.length} model${modelsList.length === 1 ? "" : "s"})`);
