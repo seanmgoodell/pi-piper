@@ -135,6 +135,8 @@ cat > "$HELPER" <<'HELPER_EOF'
 #!/bin/sh
 set -eu
 
+export PATH="$HOME/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:${PATH:-}"
+
 CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/pi-piper/config"
 [ -f "$CONFIG_FILE" ] || { printf 'pi-piper: not configured; re-run install.sh\n' >&2; exit 1; }
 # shellcheck disable=SC1090
@@ -163,7 +165,8 @@ open_url() {
   if [ "$OS" = "Darwin" ]; then
     open "$URL" >/dev/null 2>&1 || true
   elif command -v xdg-open >/dev/null 2>&1; then
-    xdg-open "$URL" >/dev/null 2>&1 &
+    nohup xdg-open "$URL" >/dev/null 2>&1 </dev/null &
+    sleep 0.2
   fi
 }
 
@@ -387,11 +390,15 @@ Type=Application
 Name=pi-piper
 Comment=Local web GUI for the pi coding agent
 Exec=$HELPER start
-Icon=pi-piper
+Icon=$ICON_DIR/pi-piper.svg
 Terminal=false
+StartupNotify=false
 Categories=Development;Utility;
 DESKTOP_EOF
+  chmod +x "$APP_DIR/pi-piper.desktop"
   command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APP_DIR" >/dev/null 2>&1 || true
+  command -v kbuildsycoca6 >/dev/null 2>&1 && kbuildsycoca6 --noincremental >/dev/null 2>&1 || true
+  command -v kbuildsycoca5 >/dev/null 2>&1 && kbuildsycoca5 --noincremental >/dev/null 2>&1 || true
 fi
 
 # ---- 7. Pull image and start container ----
@@ -431,16 +438,32 @@ ensure_path_in_rc() {
   printf '\n# Added by pi-piper installer\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$rc"
   UPDATED_RC="${UPDATED_RC:+${UPDATED_RC}, }${rc}"
 }
+ensure_path_in_fish() {
+  fish_cfg="$HOME/.config/fish/config.fish"
+  if command -v fish >/dev/null 2>&1; then
+    fish -c 'fish_add_path -U "$HOME/.local/bin"' >/dev/null 2>&1 || true
+  fi
+  mkdir -p "$HOME/.config/fish"
+  if [ -f "$fish_cfg" ] && grep -Eq '^[[:space:]]*[^#]*\.local/bin' "$fish_cfg" 2>/dev/null; then
+    return 0
+  fi
+  printf '\n# Added by pi-piper installer\nfish_add_path "$HOME/.local/bin"\n' >> "$fish_cfg"
+  UPDATED_RC="${UPDATED_RC:+${UPDATED_RC}, }${fish_cfg}"
+}
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *)
     case "${SHELL:-}" in
+      */fish) ensure_path_in_fish ;;
       */zsh)  ensure_path_in_rc "$HOME/.zshrc" ;;
       */bash) ensure_path_in_rc "$HOME/.bashrc" ;;
       *)      ensure_path_in_rc "$HOME/.profile" ;;
     esac
     [ -f "$HOME/.zshrc" ] && ensure_path_in_rc "$HOME/.zshrc"
     [ -f "$HOME/.bashrc" ] && ensure_path_in_rc "$HOME/.bashrc"
+    if [ -d "$HOME/.config/fish" ] || command -v fish >/dev/null 2>&1; then
+      ensure_path_in_fish
+    fi
     ;;
 esac
 
