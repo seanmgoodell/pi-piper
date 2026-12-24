@@ -302,7 +302,7 @@ chmod +x "$HELPER"
 # ---- 6. Create desktop launcher ----
 if [ "$OS" = "Darwin" ]; then
   APP_DIR="$HOME/Applications/pi-piper.app"
-  mkdir -p "$APP_DIR/Contents/MacOS"
+  mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
   cat > "$APP_DIR/Contents/Info.plist" <<'PLIST_EOF'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -313,17 +313,23 @@ if [ "$OS" = "Darwin" ]; then
   <key>CFBundleIdentifier</key><string>io.github.seanmgoodell.pi-piper</string>
   <key>CFBundleVersion</key><string>1.0</string>
   <key>CFBundleExecutable</key><string>pi-piper</string>
+  <key>CFBundleIconFile</key><string>pi-piper</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>LSUIElement</key><true/>
 </dict>
 </plist>
 PLIST_EOF
+  curl -fsSL "https://raw.githubusercontent.com/seanmgoodell/pi-piper/main/assets/pi-piper.icns" \
+    -o "$APP_DIR/Contents/Resources/pi-piper.icns" >/dev/null 2>&1 || true
   cat > "$APP_DIR/Contents/MacOS/pi-piper" <<APP_EOF
 #!/bin/sh
 export PATH="/opt/homebrew/bin:/usr/local/bin:\$HOME/.orbstack/bin:\$HOME/.local/bin:/usr/bin:/bin"
 exec "$HELPER" start
 APP_EOF
   chmod +x "$APP_DIR/Contents/MacOS/pi-piper"
+  touch "$APP_DIR"
+  LSREG="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+  [ -x "$LSREG" ] && "$LSREG" -f "$APP_DIR" >/dev/null 2>&1 || true
 else
   ICON_DIR="$HOME/.local/share/icons/hicolor/scalable/apps"
   APP_DIR="$HOME/.local/share/applications"
