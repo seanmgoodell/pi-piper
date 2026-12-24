@@ -264,6 +264,11 @@ case "$cmd" in
     "$RT" pull "$IMAGE"
     run_container
     wait_healthy || true
+    printf 'Updating installed pi extensions and model catalogs...\n'
+    "$RT" exec "$CONTAINER" pi update --extensions >/dev/null 2>&1 || true
+    "$RT" exec "$CONTAINER" pi update --models >/dev/null 2>&1 || true
+    "$RT" restart "$CONTAINER" >/dev/null 2>&1 || true
+    wait_healthy || true
     printf 'pi-piper updated and running at %s\n' "$URL"
     ;;
   login)

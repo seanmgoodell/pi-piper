@@ -190,6 +190,11 @@ switch ($Command) {
     & $rt pull $cfg.image
     Start-NewContainer
     Wait-Healthy | Out-Null
+    Write-Host "Updating installed pi extensions and model catalogs..."
+    & $rt exec $cfg.container pi update --extensions *> $null
+    & $rt exec $cfg.container pi update --models *> $null
+    & $rt restart $cfg.container *> $null
+    Wait-Healthy | Out-Null
     Write-Host "pi-piper updated and running at $url"
   }
   "login" {

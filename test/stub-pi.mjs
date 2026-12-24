@@ -10,6 +10,15 @@
 //   Lets the test verify the server survives EPIPE on stdin writes while piAlive is true.
 import { appendFileSync, closeSync } from "node:fs";
 
+if (process.argv.includes("--version")) {
+  process.stdout.write("0.0.0-stub\n");
+  process.exit(0);
+}
+if (process.argv[2] === "update") {
+  process.stdout.write("stub updated: " + process.argv.slice(3).join(" ") + "\n");
+  process.exit(0);
+}
+
 const LOG = process.env.STUB_LOG;
 function log(event) {
   if (!LOG) return;

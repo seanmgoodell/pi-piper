@@ -66,6 +66,13 @@ const VERSION = (() => {
   try { return String(JSON.parse(readFileSync(join(__dirname, "package.json"), "utf8")).version || "") || null; }
   catch { return null; }
 })();
+let piVersion = null;
+execFile(PI_BIN, ["--version"], { timeout: 5000 }, (err, stdout) => {
+  if (!err && stdout) {
+    const m = String(stdout).trim().match(/\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?/);
+    if (m) piVersion = m[0];
+  }
+});
 const NOTIFY = process.env.PI_GUI_NOTIFY !== "0" && (process.platform === "darwin" || process.platform === "linux");
 const PEEK_ANYWHERE = process.env.PI_GUI_PEEK_ANYWHERE === "1";
 
@@ -179,6 +186,23 @@ async function fetchRemoteModels(baseUrl, apiKey) {
 }
 async function restartAllSessions() {
   await Promise.all([...sessions.values()].map((s) => restartPi(s)));
+}
+function runPiSubcommand(args, timeoutMs = 120000) {
+  return new Promise((res) => {
+    execFile(PI_BIN, args, { timeout: timeoutMs, env: { ...process.env, NO_COLOR: "1", TERM: "dumb" } }, (err, stdout, stderr) => {
+      const output = [stdout, stderr].filter(Boolean).join("\n").trim();
+      res({ ok: !err, output: output || (err ? err.message : "up to date") });
+    });
+  });
+}
+async function fetchJsonQuick(url, timeoutMs = 6000) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const r = await fetch(url, { headers: { Accept: "application/json", "User-Agent": "pi-piper" }, signal: ctl.signal });
+    return r.ok ? await r.json() : null;
+  } catch { return null; }
+  finally { clearTimeout(t); }
 }
 
 const base = (p) => (p || "").split(/[\\/]/).filter(Boolean).pop() || "/";
@@ -610,8 +634,27 @@ async function handle(req, res) {
 
     if (req.method === "GET" && (u.pathname === "/api/info" || u.pathname === "/api/sessions")) {
       sendJson(res, 200, u.pathname === "/api/info"
-        ? { sessions: [...sessions.values()].map(infoOf), maxSessions: MAX_SESSIONS, home: homedir(), version: VERSION, inContainer: IN_CONTAINER, containerHost: CONTAINER_HOST }
+        ? { sessions: [...sessions.values()].map(infoOf), maxSessions: MAX_SESSIONS, home: homedir(), version: VERSION, piVersion, inContainer: IN_CONTAINER, containerHost: CONTAINER_HOST }
         : [...sessions.values()].map(infoOf));
+      return;
+    }
+
+    if (req.method === "GET" && u.pathname === "/api/update-check") {
+      const [gh, npm] = await Promise.all([
+        fetchJsonQuick("https://api.github.com/repos/seanmgoodell/pi-piper/releases/latest"),
+        fetchJsonQuick("https://registry.npmjs.org/%40earendil-works%2Fpi-coding-agent/latest"),
+      ]);
+      const latestVersion = typeof gh?.tag_name === "string" ? gh.tag_name.replace(/^v/, "") : null;
+      const latestPiVersion = typeof npm?.version === "string" ? npm.version : null;
+      sendJson(res, 200, { version: VERSION, latestVersion, piVersion, latestPiVersion, inContainer: IN_CONTAINER });
+      return;
+    }
+
+    if (req.method === "POST" && u.pathname === "/api/update-extensions") {
+      const ext = await runPiSubcommand(["update", "--extensions"], 180000);
+      const mods = await runPiSubcommand(["update", "--models"], 60000);
+      await restartAllSessions();
+      sendJson(res, 200, { success: ext.ok && mods.ok, extensions: ext, models: mods });
       return;
     }
 
