@@ -1,11 +1,12 @@
-# Copy to compose.yml and adjust. Build first:  docker build -t pi-piper .
+# Copy to compose.yml and adjust. Uses the published multi-arch image by default
+# (or uncomment `build: .` to build locally).
 #
 # pi-piper has NO authentication, and bash mode plus the agent's tools give a
 # shell to anyone who can reach it. Publish the port on loopback only (as below)
 # and put a TLS + authentication reverse proxy in front of it.
 services:
   pi-piper:
-    image: pi-piper
+    image: ghcr.io/seanmgoodell/pi-piper:latest
     # build: .
     restart: unless-stopped
     ports:

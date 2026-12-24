@@ -22,6 +22,32 @@ browser  <--HTTP/SSE-->  node server.mjs  <--stdin/stdout JSONL-->  pi --mode rp
 
 ## Quick start
 
+### One-line install (Docker or Podman — recommended)
+
+Pulls the multi-arch container image (`ghcr.io/seanmgoodell/pi-piper:latest`,
+with Node 26, `pi`, `pnpm`, `git`, `ripgrep`, and `python3` pre-installed),
+asks which local folder to bind-mount at `/workspace`, creates a desktop
+launcher + `pi-piper` CLI helper, walks through first-time `/login`, and opens
+`http://127.0.0.1:4747`:
+
+**macOS & Linux**
+```sh
+curl -fsSL https://raw.githubusercontent.com/seanmgoodell/pi-piper/main/install.sh | sh
+```
+
+**Windows (PowerShell)**
+```powershell
+irm https://raw.githubusercontent.com/seanmgoodell/pi-piper/main/install.ps1 | iex
+```
+
+To skip the prompt and pick the local folder up front, set `PI_PIPER_WORKSPACE`
+(e.g. `PI_PIPER_WORKSPACE=~/code curl -fsSL ... | sh`). After install, manage it
+with `pi-piper start|stop|update|login|workspace <path>|logs|uninstall` (or the
+macOS `~/Applications/pi-piper.app` / Linux app menu / Windows Start Menu
+shortcut).
+
+### Run directly with Node
+
 With Node 22.19 or newer and pi already installed (otherwise see
 [Setup on a new machine](#setup-on-a-new-machine)):
 
@@ -219,10 +245,14 @@ Set these in the environment of `node server.mjs` (or in the container):
 > can reach the port. Publish it on loopback only, and put a reverse proxy that
 > terminates TLS and authenticates users in front of it.
 
-Build the image (pi is installed from npm at a pinned version; override it
-with `--build-arg PI_VERSION=<version>`):
+Pre-built multi-arch images (`linux/amd64`, `linux/arm64`) are published to
+`ghcr.io/seanmgoodell/pi-piper` on every release tag, or you can build locally
+(pi is installed from npm at a pinned version; override it with
+`--build-arg PI_VERSION=<version>`):
 
 ```sh
+docker pull ghcr.io/seanmgoodell/pi-piper:latest
+# or build locally:
 docker build -t pi-piper .
 ```
 
