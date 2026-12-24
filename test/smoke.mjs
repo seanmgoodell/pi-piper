@@ -483,10 +483,11 @@ async function main() {
   const pAfterKey = await req("GET", "/api/providers");
   const authOnDisk = existsSync(join(tmp, "agent", "auth.json")) ? JSON.parse(readFileSync(join(tmp, "agent", "auth.json"), "utf8")) : null;
   check("providers: API key saved to auth.json and never echoed back", pKey.status === 200 && authOnDisk?.anthropic?.type === "api_key" && authOnDisk?.anthropic?.key === "sk-test-secret-123" && !pAfterKey.text.includes("sk-test-secret-123") && pAfterKey.json?.auth?.some((a) => a.id === "anthropic"), JSON.stringify({ status: pKey.status, auth: pAfterKey.json?.auth }));
-  const pCust = await req("POST", "/api/providers/custom", { body: { provider: "ollama", baseUrl: "http://localhost:11434/v1", api: "openai-completions", models: ["qwen3-coder"] } });
+  const pCust = await req("POST", "/api/providers/custom", { body: { provider: "ollama", baseUrl: "http://localhost:11434/v1", api: "openai-completions", models: ["qwen3-coder"], reasoning: true, vision: true, contextWindow: 65536, maxTokens: 8192 } });
   const modelsOnDisk = existsSync(join(tmp, "agent", "models.json")) ? JSON.parse(readFileSync(join(tmp, "agent", "models.json"), "utf8")) : null;
   const settingsOnDisk = existsSync(join(tmp, "agent", "settings.json")) ? JSON.parse(readFileSync(join(tmp, "agent", "settings.json"), "utf8")) : null;
-  check("providers: custom server saved to models.json + default set", pCust.status === 200 && modelsOnDisk?.providers?.ollama?.baseUrl === "http://localhost:11434/v1" && settingsOnDisk?.defaultProvider === "ollama", JSON.stringify({ status: pCust.status, modelsOnDisk }));
+  const m0 = modelsOnDisk?.providers?.ollama?.models?.[0];
+  check("providers: custom server saved to models.json + default set", pCust.status === 200 && modelsOnDisk?.providers?.ollama?.baseUrl === "http://localhost:11434/v1" && m0?.reasoning === true && m0?.contextWindow === 65536 && m0?.maxTokens === 8192 && Array.isArray(m0?.input) && m0.input.includes("image") && settingsOnDisk?.defaultProvider === "ollama", JSON.stringify({ status: pCust.status, modelsOnDisk }));
   const pRm1 = await req("POST", "/api/providers/remove", { body: { provider: "anthropic", kind: "auth" } });
   const pRm2 = await req("POST", "/api/providers/remove", { body: { provider: "ollama", kind: "custom" } });
   check("providers: remove clears auth and custom entries", pRm1.status === 200 && pRm2.status === 200 && pRm2.json?.auth?.length === 0 && pRm2.json?.custom?.length === 0, JSON.stringify(pRm2.json));
