@@ -41,7 +41,7 @@ import http from "node:http";
 import { spawn, execFile } from "node:child_process";
 import {
   readFileSync, writeFileSync, existsSync, readdirSync, statSync, mkdirSync, renameSync,
-  realpathSync, openSync, readSync, closeSync, createReadStream,
+  realpathSync, openSync, readSync, closeSync, createReadStream, chmodSync,
 } from "node:fs";
 import { dirname, basename, resolve, join, relative, isAbsolute } from "node:path";
 import { homedir, tmpdir } from "node:os";
@@ -83,6 +83,12 @@ const STATE_DIR = process.env.PI_GUI_STATE_DIR || defaultStateDir();
 const RECENT_FILE = join(STATE_DIR, "projects.json");
 const SESSIONS_FILE = process.env.PI_GUI_STATE || join(STATE_DIR, "sessions.json");
 const LEGACY_DIRS = process.env.PI_GUI_STATE_DIR ? [] : [__dirname, join(homedir(), "pi-piper")];
+const AGENT_DIR = process.env.PI_CODING_AGENT_DIR || join(homedir(), ".pi", "agent");
+const AUTH_FILE = join(AGENT_DIR, "auth.json");
+const MODELS_FILE = join(AGENT_DIR, "models.json");
+const SETTINGS_FILE = join(AGENT_DIR, "settings.json");
+const IN_CONTAINER = existsSync("/.dockerenv") || existsSync("/run/.containerenv");
+const CONTAINER_HOST = existsSync("/run/.containerenv") ? "host.containers.internal" : "host.docker.internal";
 
 function readJsonArray(file, name) {
   for (const f of [file, ...LEGACY_DIRS.map((d) => join(d, name))]) {
@@ -94,15 +100,85 @@ function readJsonArray(file, name) {
   return [];
 }
 const warned = new Set();
-function writeJsonAtomic(file, data) {
+function writeJsonAtomic(file, data, mode) {
   try {
     mkdirSync(dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n");
+    writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", mode ? { mode } : undefined);
+    if (mode) { try { chmodSync(tmp, mode); } catch {} }
     renameSync(tmp, file); // atomic replace: a crash mid-write can't leave half a file
   } catch (e) {
     if (!warned.has(file)) { warned.add(file); console.warn(`pi-piper: can't write ${file}: ${e.message}`); }
   }
+}
+
+// ---------------- pi provider config (auth.json / models.json) ----------------
+const PROVIDER_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
+const ALLOWED_APIS = new Set(["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"]);
+
+function readJsonObj(file) {
+  try {
+    const o = JSON.parse(readFileSync(file, "utf8"));
+    return o && typeof o === "object" && !Array.isArray(o) ? o : {};
+  } catch { return {}; }
+}
+function listProviders() {
+  const authRaw = readJsonObj(AUTH_FILE);
+  const auth = Object.entries(authRaw)
+    .filter(([, v]) => v && typeof v === "object")
+    .map(([id, v]) => ({ id, type: String(v.type || "unknown") }));
+  const modelsRaw = readJsonObj(MODELS_FILE);
+  const provs = modelsRaw.providers && typeof modelsRaw.providers === "object" ? modelsRaw.providers : {};
+  const custom = Object.entries(provs)
+    .filter(([, v]) => v && typeof v === "object")
+    .map(([id, v]) => ({
+      id,
+      baseUrl: String(v.baseUrl || ""),
+      api: String(v.api || "openai-completions"),
+      models: Array.isArray(v.models) ? v.models.map((m) => (typeof m === "string" ? m : m?.id)).filter(Boolean) : [],
+    }));
+  return { inContainer: IN_CONTAINER, containerHost: CONTAINER_HOST, auth, custom };
+}
+function validateHttpUrl(s) {
+  try {
+    const u = new URL(String(s || "").trim());
+    return (u.protocol === "http:" || u.protocol === "https:") ? u.toString().replace(/\/+$/, "") : null;
+  } catch { return null; }
+}
+async function fetchRemoteModels(baseUrl, apiKey) {
+  const clean = validateHttpUrl(baseUrl);
+  if (!clean) return { ok: false, error: "baseUrl must be an http:// or https:// URL" };
+  const headers = { Accept: "application/json" };
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+  const tryFetch = async (url) => {
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 8000);
+    try {
+      const r = await fetch(url, { headers, signal: ctl.signal });
+      if (!r.ok) return { ok: false, status: r.status, error: `HTTP ${r.status}` };
+      return { ok: true, data: await r.json() };
+    } catch (e) {
+      return { ok: false, error: e.name === "AbortError" ? "request timed out (8s)" : (e.cause?.message || e.message) };
+    } finally { clearTimeout(t); }
+  };
+  // Try OpenAI-compatible GET <baseUrl>/models first
+  const r1 = await tryFetch(`${clean}/models`);
+  if (r1.ok) {
+    const arr = Array.isArray(r1.data?.data) ? r1.data.data : (Array.isArray(r1.data?.models) ? r1.data.models : []);
+    const ids = arr.map((m) => (typeof m === "string" ? m : (m?.id || m?.name))).filter(Boolean);
+    if (ids.length) return { ok: true, models: [...new Set(ids)] };
+  }
+  // Fallback for Ollama native /api/tags (strip trailing /v1 if present)
+  const root = clean.replace(/\/v1$/i, "");
+  const r2 = await tryFetch(`${root}/api/tags`);
+  if (r2.ok && Array.isArray(r2.data?.models)) {
+    const ids = r2.data.models.map((m) => m?.name || m?.model).filter(Boolean);
+    if (ids.length) return { ok: true, models: [...new Set(ids)] };
+  }
+  return { ok: false, error: r1.error || "no models returned from endpoint" };
+}
+async function restartAllSessions() {
+  await Promise.all([...sessions.values()].map((s) => restartPi(s)));
 }
 
 const base = (p) => (p || "").split(/[\\/]/).filter(Boolean).pop() || "/";
@@ -534,8 +610,89 @@ async function handle(req, res) {
 
     if (req.method === "GET" && (u.pathname === "/api/info" || u.pathname === "/api/sessions")) {
       sendJson(res, 200, u.pathname === "/api/info"
-        ? { sessions: [...sessions.values()].map(infoOf), maxSessions: MAX_SESSIONS, home: homedir(), version: VERSION }
+        ? { sessions: [...sessions.values()].map(infoOf), maxSessions: MAX_SESSIONS, home: homedir(), version: VERSION, inContainer: IN_CONTAINER, containerHost: CONTAINER_HOST }
         : [...sessions.values()].map(infoOf));
+      return;
+    }
+
+    if (req.method === "GET" && u.pathname === "/api/providers") {
+      sendJson(res, 200, listProviders());
+      return;
+    }
+
+    if (req.method === "POST" && u.pathname === "/api/providers/apikey") {
+      const t = await readJson(req);
+      if (!t) { sendJson(res, 400, { error: "invalid JSON body" }); return; }
+      const provider = String(t.provider || "").trim();
+      const apiKey = String(t.apiKey || "").trim();
+      if (!PROVIDER_ID_RE.test(provider)) { sendJson(res, 400, { error: "invalid provider id" }); return; }
+      if (!apiKey) { sendJson(res, 400, { error: "apiKey is required" }); return; }
+      const cur = readJsonObj(AUTH_FILE);
+      cur[provider] = { type: "api_key", key: apiKey };
+      writeJsonAtomic(AUTH_FILE, cur, 0o600);
+      await restartAllSessions();
+      sendJson(res, 200, { success: true, provider, ...listProviders() });
+      return;
+    }
+
+    if (req.method === "POST" && u.pathname === "/api/providers/custom") {
+      const t = await readJson(req);
+      if (!t) { sendJson(res, 400, { error: "invalid JSON body" }); return; }
+      const provider = String(t.provider || "").trim();
+      const baseUrl = validateHttpUrl(t.baseUrl);
+      const api = String(t.api || "openai-completions").trim();
+      const apiKey = String(t.apiKey || "").trim() || provider;
+      const modelsList = (Array.isArray(t.models) ? t.models : [])
+        .map((m) => String(typeof m === "string" ? m : m?.id || "").trim())
+        .filter(Boolean);
+      if (!PROVIDER_ID_RE.test(provider)) { sendJson(res, 400, { error: "invalid provider id" }); return; }
+      if (!baseUrl) { sendJson(res, 400, { error: "baseUrl must be an http:// or https:// URL" }); return; }
+      if (!ALLOWED_APIS.has(api)) { sendJson(res, 400, { error: "unsupported api type: " + api }); return; }
+      if (!modelsList.length) { sendJson(res, 400, { error: "at least one model id is required" }); return; }
+      const cur = readJsonObj(MODELS_FILE);
+      if (!cur.providers || typeof cur.providers !== "object" || Array.isArray(cur.providers)) cur.providers = {};
+      cur.providers[provider] = { baseUrl, api, apiKey, models: [...new Set(modelsList)].map((id) => ({ id })) };
+      writeJsonAtomic(MODELS_FILE, cur, 0o600);
+      // Set defaultProvider/defaultModel if none is set yet so first-run picks it up automatically
+      const settings = readJsonObj(SETTINGS_FILE);
+      if (!settings.defaultProvider) {
+        settings.defaultProvider = provider;
+        settings.defaultModel = modelsList[0];
+        writeJsonAtomic(SETTINGS_FILE, settings);
+      }
+      await restartAllSessions();
+      sendJson(res, 200, { success: true, provider, models: modelsList, ...listProviders() });
+      return;
+    }
+
+    if (req.method === "POST" && u.pathname === "/api/providers/fetch-models") {
+      const t = await readJson(req);
+      if (!t) { sendJson(res, 400, { error: "invalid JSON body" }); return; }
+      const r = await fetchRemoteModels(t.baseUrl, String(t.apiKey || "").trim());
+      sendJson(res, r.ok ? 200 : 502, r.ok ? { success: true, models: r.models } : { success: false, error: r.error });
+      return;
+    }
+
+    if (req.method === "POST" && u.pathname === "/api/providers/remove") {
+      const t = await readJson(req);
+      if (!t) { sendJson(res, 400, { error: "invalid JSON body" }); return; }
+      const provider = String(t.provider || "").trim();
+      const kind = String(t.kind || "");
+      if (!PROVIDER_ID_RE.test(provider)) { sendJson(res, 400, { error: "invalid provider id" }); return; }
+      if (kind === "auth") {
+        const cur = readJsonObj(AUTH_FILE);
+        delete cur[provider];
+        writeJsonAtomic(AUTH_FILE, cur, 0o600);
+      } else if (kind === "custom") {
+        const cur = readJsonObj(MODELS_FILE);
+        if (cur.providers && typeof cur.providers === "object") delete cur.providers[provider];
+        writeJsonAtomic(MODELS_FILE, cur, 0o600);
+      } else {
+        sendJson(res, 400, { error: "kind must be 'auth' or 'custom'" });
+        return;
+      }
+      await restartAllSessions();
+      sendJson(res, 200, { success: true, ...listProviders() });
       return;
     }
 

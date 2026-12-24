@@ -198,9 +198,13 @@ run_container() {
       -v "$WS_MOUNT" \
       "$IMAGE" >/dev/null
   else
+    EXTRA_HOST=""
+    [ "$OS" = "Linux" ] && [ "$RT" = "docker" ] && EXTRA_HOST="--add-host=host.docker.internal:host-gateway"
+    # shellcheck disable=SC2086
     "$RT" run -d \
       --name "$CONTAINER" \
       --restart unless-stopped \
+      $EXTRA_HOST \
       -p "127.0.0.1:${PORT}:${PORT}" \
       -e "PI_GUI_PORT=${PORT}" \
       -e "PI_GUI_NOTIFY=0" \

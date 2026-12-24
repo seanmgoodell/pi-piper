@@ -612,6 +612,66 @@ addEventListener("DOMContentLoaded", () => applyTheme(themeChoice));
     align-items: center; gap: 12px;
   }
   #banner button { background: var(--panel2); border: 1px solid var(--err); color: var(--text); border-radius: 7px; padding: 5px 12px; cursor: pointer; margin-left: auto; }
+
+  #provOverlay {
+    display: none; position: fixed; inset: 0; background: var(--scrim); z-index: 110;
+    align-items: flex-start; justify-content: center; padding-top: 8vh;
+  }
+  #provOverlay.show { display: flex; }
+  #provModal {
+    width: 580px; max-width: 92vw; max-height: 82vh; background: var(--panel);
+    border: 1px solid var(--border); border-radius: 14px; display: flex; flex-direction: column;
+    box-shadow: 0 20px 60px var(--shadow-lg); overflow: hidden;
+  }
+  #provModal .mhead { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border-soft); }
+  #provModal .mhead b { font-size: 14.5px; }
+  #provModal .pbody { overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+  .pconfigured { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .pchip {
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 9px; border-radius: 999px;
+    background: var(--panel2); border: 1px solid var(--border); font-size: 12px; color: var(--text-soft);
+  }
+  .pchip .pk { color: var(--dimmer); font-size: 10.5px; }
+  .pchip .px { cursor: pointer; color: var(--dimmer); }
+  .pchip .px:hover { color: var(--err); }
+  .pnotice {
+    padding: 9px 12px; border-radius: 9px; background: var(--panel2); border: 1px solid var(--accent-dim);
+    font-size: 12.5px; color: var(--text-soft);
+  }
+  .ptabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border-soft); padding-bottom: 8px; }
+  .ptab {
+    background: transparent; border: 1px solid var(--border); color: var(--dim);
+    border-radius: 8px; padding: 5px 12px; font-size: 12.5px; cursor: pointer;
+  }
+  .ptab:hover { color: var(--text); border-color: var(--dim); }
+  .ptab.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .ppane { display: none; flex-direction: column; gap: 10px; }
+  .ppane.on { display: flex; }
+  .pfield { display: flex; flex-direction: column; gap: 4px; }
+  .pfield label { font-size: 12px; color: var(--dim); }
+  .pfield input, .pfield select, .pfield textarea {
+    width: 100%; background: var(--code-bg); color: var(--text); border: 1px solid var(--border);
+    border-radius: 8px; padding: 7px 10px; font: 13px "SF Mono", ui-monospace, monospace;
+  }
+  .pfield select { appearance: auto; border-radius: 8px; padding: 7px 10px; font-family: inherit; }
+  .pfield .phint { font-size: 11.5px; color: var(--dimmer); }
+  .prow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .prow > * { flex: 1; min-width: 120px; }
+  .ppresets { display: flex; gap: 6px; flex-wrap: wrap; }
+  .ppresets button {
+    background: var(--panel2); border: 1px solid var(--border); color: var(--text-soft);
+    border-radius: 7px; padding: 4px 10px; font-size: 12px; cursor: pointer;
+  }
+  .ppresets button:hover { border-color: var(--accent-dim); color: var(--text); }
+  .pactions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 4px; }
+  .pactions .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
+  .pactions .btn.primary:hover { opacity: .9; }
+  .pcmd {
+    display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px;
+    background: var(--code-bg); border: 1px solid var(--border);
+    font: 12.5px "SF Mono", ui-monospace, monospace; color: var(--text);
+  }
+  .pcmd code { flex: 1; background: none; border: none; padding: 0; font-size: 12.5px; }
 </style>
 </head>
 <body>
@@ -619,6 +679,7 @@ addEventListener("DOMContentLoaded", () => applyTheme(themeChoice));
   <span class="logo">π</span>
   <button class="projpill" id="projBtn" title="New session in another folder">…</button>
   <span class="spacer"></span>
+  <button class="btn" id="provBtn" title="Connect or manage AI providers">⚙ Providers</button>
   <select id="model" title="Model"></select>
   <select id="thinking" title="Thinking level"></select>
   <select id="theme" title="Theme" aria-label="Theme">
@@ -700,6 +761,105 @@ addEventListener("DOMContentLoaded", () => applyTheme(themeChoice));
     <div class="mfoot">
       <button class="btn" id="mUp">↑ Parent</button>
       <button class="btn solid" id="mOpen">Open session here</button>
+    </div>
+  </div>
+</div>
+
+<div id="provOverlay">
+  <div id="provModal">
+    <div class="mhead"><b>Connect an AI provider</b><span class="spacer"></span>
+      <button class="btn" id="pClose">Close</button></div>
+    <div class="pbody">
+      <div id="pNotice" class="pnotice" style="display:none">No AI models are configured yet. Add an API key, connect a local server (like Ollama), or sign in via OAuth below to start chatting.</div>
+      <div id="pConfigured" class="pconfigured"></div>
+      <div class="ptabs">
+        <button class="ptab on" data-ptab="apikey">Cloud API key</button>
+        <button class="ptab" data-ptab="custom">Local / Custom server</button>
+        <button class="ptab" data-ptab="oauth">OAuth (/login)</button>
+      </div>
+
+      <div class="ppane on" id="ppane-apikey">
+        <div class="pfield">
+          <label for="pApiProv">Provider</label>
+          <select id="pApiProv">
+            <option value="anthropic">Anthropic (Claude)</option>
+            <option value="openai">OpenAI (GPT)</option>
+            <option value="google">Google (Gemini)</option>
+            <option value="openrouter">OpenRouter</option>
+            <option value="groq">Groq</option>
+            <option value="xai">xAI (Grok)</option>
+            <option value="mistral">Mistral</option>
+            <option value="deepseek">DeepSeek</option>
+            <option value="__custom">Other provider ID…</option>
+          </select>
+        </div>
+        <div class="pfield" id="pApiCustomWrap" style="display:none">
+          <label for="pApiCustomId">Provider ID</label>
+          <input id="pApiCustomId" type="text" placeholder="e.g. cerebras" spellcheck="false" />
+        </div>
+        <div class="pfield">
+          <label for="pApiKey">API key</label>
+          <input id="pApiKey" type="password" placeholder="Paste your API key…" autocomplete="off" spellcheck="false" />
+          <span class="phint">Saved locally to <code>~/.pi/agent/auth.json</code> (mode 0600). Keys are never sent back to the browser.</span>
+        </div>
+        <div class="pactions">
+          <button class="btn primary" id="pSaveApiKey">Save &amp; Connect</button>
+        </div>
+      </div>
+
+      <div class="ppane" id="ppane-custom">
+        <div class="ppresets">
+          <button type="button" data-preset="ollama">Ollama</button>
+          <button type="button" data-preset="lmstudio">LM Studio</button>
+          <button type="button" data-preset="vllm">vLLM / OpenAI-compatible</button>
+        </div>
+        <div class="prow">
+          <div class="pfield">
+            <label for="pCustId">Provider name</label>
+            <input id="pCustId" type="text" value="ollama" placeholder="e.g. ollama" spellcheck="false" />
+          </div>
+          <div class="pfield">
+            <label for="pCustApi">API protocol</label>
+            <select id="pCustApi">
+              <option value="openai-completions">OpenAI-compatible (/v1/chat/completions)</option>
+              <option value="openai-responses">OpenAI Responses API</option>
+              <option value="anthropic-messages">Anthropic Messages API</option>
+              <option value="google-generative-ai">Google Generative AI</option>
+            </select>
+          </div>
+        </div>
+        <div class="pfield">
+          <label for="pCustUrl">Server base URL</label>
+          <input id="pCustUrl" type="text" placeholder="http://localhost:11434/v1" spellcheck="false" />
+          <span class="phint" id="pCustHint">For a local server on your host machine, use the preset above or enter its URL.</span>
+        </div>
+        <div class="pfield">
+          <label for="pCustKey">API key (optional for local servers)</label>
+          <input id="pCustKey" type="password" placeholder="Leave blank for local Ollama / LM Studio" autocomplete="off" spellcheck="false" />
+        </div>
+        <div class="pfield">
+          <label for="pCustModels">Model IDs (comma or newline separated)</label>
+          <div class="prow" style="margin-bottom:4px">
+            <button type="button" class="btn solid" id="pFetchModels" style="flex:0 0 auto">↻ Fetch models from server</button>
+            <span class="phint" id="pFetchStatus" style="flex:1"></span>
+          </div>
+          <textarea id="pCustModels" rows="2" placeholder="e.g. qwen3-coder, llama3.3" spellcheck="false"></textarea>
+        </div>
+        <div class="pactions">
+          <button class="btn primary" id="pSaveCustom">Save &amp; Connect</button>
+        </div>
+      </div>
+
+      <div class="ppane" id="ppane-oauth">
+        <div class="pfield">
+          <label>Sign in with a subscription (Claude Pro/Max, ChatGPT Plus/Pro, GitHub Copilot, etc.)</label>
+          <span class="phint">Run this in a terminal, type <code>/login</code> inside pi, follow the browser prompt, then click Refresh below:</span>
+        </div>
+        <div class="pcmd"><code id="pOauthCmd">pi</code><button type="button" class="btn" id="pCopyOauth">Copy</button></div>
+        <div class="pactions">
+          <button class="btn primary" id="pRefreshOauth">↻ Refresh models</button>
+        </div>
+      </div>
     </div>
   </div>
 </div>
@@ -2152,6 +2312,7 @@ function applyState(st) {
     setActivity(st.isStreaming ? "Working…" : "Ready", !!st.isStreaming);
   }
 }
+let promptedNoModels = false;
 async function loadModels() {
   const s = active(); if (!s) return;
   const r = await send({ type: "get_available_models" }, 30000, s.sid);
@@ -2173,6 +2334,12 @@ async function loadModels() {
       g.appendChild(o);
     }
     modelSel.appendChild(g);
+  }
+  if (!models.length) {
+    const o = document.createElement("option");
+    o.value = ""; o.textContent = "No provider connected";
+    modelSel.appendChild(o);
+    if (!promptedNoModels) { promptedNoModels = true; openProviders(true); }
   }
   refreshState();
 }
@@ -2305,6 +2472,174 @@ $("bannerBtn").onclick = async () => {
   } else { toast("restart failed", "error"); renderBanner(); }
 };
 
+// ================= providers setup modal =================
+let inContainer = false;
+let containerHost = "host.docker.internal";
+
+function applyPreset(kind) {
+  const host = inContainer ? containerHost : "localhost";
+  if (kind === "ollama") {
+    $("pCustId").value = "ollama";
+    $("pCustUrl").value = `http://${host}:11434/v1`;
+    $("pCustApi").value = "openai-completions";
+  } else if (kind === "lmstudio") {
+    $("pCustId").value = "lmstudio";
+    $("pCustUrl").value = `http://${host}:1234/v1`;
+    $("pCustApi").value = "openai-completions";
+  } else {
+    $("pCustId").value = "local-ai";
+    $("pCustUrl").value = `http://${host}:8000/v1`;
+    $("pCustApi").value = "openai-completions";
+  }
+  $("pFetchStatus").textContent = "";
+}
+
+function renderConfiguredProviders(data) {
+  const box = $("pConfigured");
+  box.innerHTML = "";
+  const items = [
+    ...(data.auth || []).map((a) => ({ id: a.id, kind: "auth", label: a.type === "oauth" ? "oauth" : "api key" })),
+    ...(data.custom || []).map((c) => ({ id: c.id, kind: "custom", label: `${c.models.length} model${c.models.length === 1 ? "" : "s"}` })),
+  ];
+  for (const it of items) {
+    const chip = document.createElement("span");
+    chip.className = "pchip";
+    chip.innerHTML = `<span>${esc(it.id)}</span><span class="pk">${esc(it.label)}</span><span class="px" title="Remove">✕</span>`;
+    chip.querySelector(".px").onclick = async () => {
+      if (!confirm(`Remove provider "${it.id}"?`)) return;
+      const r = await fetch("/api/providers/remove", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ provider: it.id, kind: it.kind }),
+      }).then((x) => x.json()).catch((e) => ({ error: e.message }));
+      if (r.success) {
+        toast(`removed ${it.id}`);
+        renderConfiguredProviders(r);
+        await reloadAfterProviderChange();
+      } else toast(r.error || "remove failed", "error");
+    };
+    box.appendChild(chip);
+  }
+  $("pNotice").style.display = (!items.length && !models.length) ? "block" : "none";
+}
+
+async function reloadAfterProviderChange() {
+  for (const s of sessions.values()) { s.piAlive = true; s.exited = null; attachEvents(s); }
+  await loadModels();
+  renderBanner();
+}
+
+async function openProviders(isFirstRun = false) {
+  $("provOverlay").classList.add("show");
+  $("pOauthCmd").textContent = inContainer ? "pi-piper login" : "pi";
+  if (!$("pCustUrl").value) applyPreset("ollama");
+  if (inContainer) {
+    $("pCustHint").textContent = `Running in a container: use ${containerHost} to reach a server on your host machine.`;
+  }
+  $("pNotice").style.display = isFirstRun ? "block" : "none";
+  try {
+    const data = await fetch("/api/providers").then((r) => r.json());
+    renderConfiguredProviders(data);
+  } catch {}
+}
+function closeProviders() { $("provOverlay").classList.remove("show"); }
+
+$("provBtn").onclick = () => openProviders(false);
+$("pClose").onclick = closeProviders;
+$("provOverlay").onclick = (e) => { if (e.target.id === "provOverlay") closeProviders(); };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeProviders(); });
+
+document.querySelectorAll(".ptab").forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll(".ptab").forEach((x) => x.classList.toggle("on", x === b));
+    document.querySelectorAll(".ppane").forEach((p) => p.classList.toggle("on", p.id === "ppane-" + b.dataset.ptab));
+  };
+});
+$("pApiProv").onchange = () => {
+  $("pApiCustomWrap").style.display = $("pApiProv").value === "__custom" ? "flex" : "none";
+};
+document.querySelectorAll(".ppresets button").forEach((b) => {
+  b.onclick = () => applyPreset(b.dataset.preset);
+});
+
+$("pSaveApiKey").onclick = async () => {
+  const sel = $("pApiProv").value;
+  const provider = sel === "__custom" ? $("pApiCustomId").value.trim() : sel;
+  const apiKey = $("pApiKey").value.trim();
+  if (!provider) { toast("enter a provider id", "warn"); return; }
+  if (!apiKey) { toast("paste an API key", "warn"); return; }
+  const btn = $("pSaveApiKey");
+  btn.disabled = true; btn.textContent = "Saving…";
+  try {
+    const r = await fetch("/api/providers/apikey", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider, apiKey }),
+    }).then((x) => x.json());
+    if (!r.success) { toast(r.error || "failed to save key", "error"); return; }
+    $("pApiKey").value = "";
+    toast(`connected ${provider}`);
+    renderConfiguredProviders(r);
+    await reloadAfterProviderChange();
+    closeProviders();
+  } catch (e) { toast(e.message || "save failed", "error"); }
+  finally { btn.disabled = false; btn.textContent = "Save & Connect"; }
+};
+
+$("pFetchModels").onclick = async () => {
+  const baseUrl = $("pCustUrl").value.trim();
+  const apiKey = $("pCustKey").value.trim();
+  if (!baseUrl) { toast("enter a server base URL first", "warn"); return; }
+  const st = $("pFetchStatus");
+  st.textContent = "Fetching…";
+  try {
+    const r = await fetch("/api/providers/fetch-models", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ baseUrl, apiKey }),
+    }).then((x) => x.json());
+    if (r.success && r.models?.length) {
+      $("pCustModels").value = r.models.join(", ");
+      st.textContent = `found ${r.models.length} model${r.models.length === 1 ? "" : "s"}`;
+    } else {
+      st.textContent = r.error || "no models found";
+    }
+  } catch (e) { st.textContent = e.message || "fetch failed"; }
+};
+
+$("pSaveCustom").onclick = async () => {
+  const provider = $("pCustId").value.trim();
+  const baseUrl = $("pCustUrl").value.trim();
+  const api = $("pCustApi").value;
+  const apiKey = $("pCustKey").value.trim();
+  const modelsList = $("pCustModels").value.split(/[\n,]+/).map((x) => x.trim()).filter(Boolean);
+  if (!provider) { toast("enter a provider name", "warn"); return; }
+  if (!baseUrl) { toast("enter a server base URL", "warn"); return; }
+  if (!modelsList.length) { toast("fetch or enter at least one model ID", "warn"); return; }
+  const btn = $("pSaveCustom");
+  btn.disabled = true; btn.textContent = "Saving…";
+  try {
+    const r = await fetch("/api/providers/custom", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ provider, baseUrl, api, apiKey, models: modelsList }),
+    }).then((x) => x.json());
+    if (!r.success) { toast(r.error || "failed to save provider", "error"); return; }
+    toast(`connected ${provider} (${modelsList.length} model${modelsList.length === 1 ? "" : "s"})`);
+    renderConfiguredProviders(r);
+    await reloadAfterProviderChange();
+    closeProviders();
+  } catch (e) { toast(e.message || "save failed", "error"); }
+  finally { btn.disabled = false; btn.textContent = "Save & Connect"; }
+};
+
+$("pCopyOauth").onclick = () => {
+  navigator.clipboard.writeText($("pOauthCmd").textContent).then(() => toast("command copied"));
+};
+$("pRefreshOauth").onclick = async () => {
+  const s = active();
+  if (s) await fetch("/api/restart", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sid: s.sid }) }).catch(() => {});
+  await reloadAfterProviderChange();
+  if (models.length) { toast(`loaded ${models.length} model${models.length === 1 ? "" : "s"}`); closeProviders(); }
+  else toast("still no models — finish /login in the terminal first", "warn");
+};
+
 // ================= theme =================
 $("theme").value = themeChoice;
 $("theme").onchange = (e) => {
@@ -2317,6 +2652,8 @@ async function init() {
   try {
     const info = await fetch("/api/info").then(r => r.json());
     homePath = info.home || homePath;
+    inContainer = !!info.inContainer;
+    if (info.containerHost) containerHost = info.containerHost;
     if (info.version) $("version").textContent = "v" + info.version;
   } catch {}
   syncThinkingOptions(null); // full list until a model is known
