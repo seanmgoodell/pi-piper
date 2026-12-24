@@ -204,8 +204,8 @@ addEventListener("DOMContentLoaded", () => applyTheme(themeChoice));
     padding-left: 12px; margin-left: 2px; border-left: 1px solid var(--border);
   }
   .appname .wordmark { height: 22px; width: auto; display: block; }
-  #version { color: var(--dimmer); text-decoration: none; font-variant-numeric: tabular-nums; }
-  #version:hover { color: var(--dim); text-decoration: underline; }
+  #version { background: none; border: none; padding: 0; font: inherit; color: var(--dimmer); cursor: pointer; font-variant-numeric: tabular-nums; }
+  #version:hover { color: var(--text); text-decoration: underline; }
   .projpill {
     background: var(--panel2); border: 1px solid var(--border); color: var(--text);
     border-radius: 999px; padding: 4px 12px; font-size: 12.5px; cursor: pointer;
@@ -672,6 +672,29 @@ addEventListener("DOMContentLoaded", () => applyTheme(themeChoice));
     font: 12.5px "SF Mono", ui-monospace, monospace; color: var(--text);
   }
   .pcmd code { flex: 1; background: none; border: none; padding: 0; font-size: 12.5px; }
+  #updOverlay {
+    display: none; position: fixed; inset: 0; background: var(--scrim); z-index: 110;
+    align-items: flex-start; justify-content: center; padding-top: 10vh;
+  }
+  #updOverlay.show { display: flex; }
+  #updModal {
+    width: 520px; max-width: 92vw; max-height: 80vh; background: var(--panel);
+    border: 1px solid var(--border); border-radius: 14px; display: flex; flex-direction: column;
+    box-shadow: 0 20px 60px var(--shadow-lg); overflow: hidden;
+  }
+  #updModal .mhead { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border-soft); }
+  #updModal .mhead b { font-size: 14.5px; }
+  #updModal .pbody { overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
+  .urow { display: flex; justify-content: space-between; align-items: center; gap: 10px; font-size: 13px; color: var(--dim); }
+  .urow b { color: var(--text); font-weight: 500; font-variant-numeric: tabular-nums; }
+  .ubadge { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--dim); }
+  .ubadge.ok { color: var(--ok); border-color: var(--ok); }
+  .ubadge.avail { color: var(--accent); border-color: var(--accent-dim); }
+  #uExtOut {
+    display: none; margin: 0; padding: 8px 10px; background: var(--code-bg); border: 1px solid var(--border-soft);
+    border-radius: 8px; font: 12px/1.45 "SF Mono", ui-monospace, monospace; color: var(--text-soft);
+    white-space: pre-wrap; max-height: 180px; overflow-y: auto;
+  }
 </style>
 </head>
 <body>
@@ -730,7 +753,7 @@ addEventListener("DOMContentLoaded", () => applyTheme(themeChoice));
         <span id="usage"></span>
         <span id="ctx" title="Context window usage — click for details"><span class="bar"><span class="fill" id="ctxfill"></span></span><span id="ctxtext">ctx —</span></span>
         <span id="sessionInfo"></span>
-        <a id="version" href="https://github.com/seanmgoodell/pi-piper/releases" target="_blank" rel="noopener" title="pi-piper releases"></a>
+        <button id="version" type="button" title="Versions &amp; updates"></button>
       </span>
     </div>
   </div>
@@ -859,6 +882,30 @@ addEventListener("DOMContentLoaded", () => applyTheme(themeChoice));
         <div class="pactions">
           <button class="btn primary" id="pRefreshOauth">↻ Refresh models</button>
         </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="updOverlay">
+  <div id="updModal">
+    <div class="mhead"><b>Versions &amp; Updates</b><span class="spacer"></span>
+      <button class="btn" id="uClose">Close</button></div>
+    <div class="pbody">
+      <div class="urow"><span>pi-piper</span><b id="uAppVer">—</b><span class="ubadge" id="uAppBadge">checking…</span></div>
+      <div class="urow"><span>pi agent</span><b id="uPiVer">—</b><span class="ubadge" id="uPiBadge">checking…</span></div>
+      <div class="pfield">
+        <label>Update installed extensions &amp; model catalogs</label>
+        <div class="prow">
+          <button type="button" class="btn solid" id="uRunExt" style="flex:0 0 auto">↻ Update extensions now</button>
+          <span class="phint" id="uExtHint">Runs <code>pi update --extensions</code> &amp; <code>--models</code> and restarts pi.</span>
+        </div>
+        <pre id="uExtOut"></pre>
+      </div>
+      <div class="pfield">
+        <label id="uCmdLabel">Update pi-piper, pi, and extensions</label>
+        <div class="pcmd"><code id="uCmd">pi-piper update</code><button type="button" class="btn" id="uCopyCmd">Copy</button></div>
+        <span class="phint"><a href="https://github.com/seanmgoodell/pi-piper/releases" target="_blank" rel="noopener" style="color:var(--accent)">View release notes on GitHub ↗</a></span>
       </div>
     </div>
   </div>
@@ -2640,6 +2687,72 @@ $("pRefreshOauth").onclick = async () => {
   else toast("still no models — finish /login in the terminal first", "warn");
 };
 
+// ================= versions & updates modal =================
+let appVersion = null, piVer = null;
+
+function renderVersionLabel() {
+  const parts = [];
+  if (appVersion) parts.push("v" + appVersion);
+  if (piVer) parts.push("pi " + piVer);
+  $("version").textContent = parts.join(" · ");
+}
+function setBadge(id, cur, latest) {
+  const el = $(id);
+  if (!latest) { el.className = "ubadge"; el.textContent = "offline"; return; }
+  if (cur && cur === latest) { el.className = "ubadge ok"; el.textContent = "up to date"; }
+  else { el.className = "ubadge avail"; el.textContent = `v${latest} available`; }
+}
+async function openUpdates() {
+  $("updOverlay").classList.add("show");
+  $("uAppVer").textContent = appVersion ? "v" + appVersion : "—";
+  $("uPiVer").textContent = piVer ? "v" + piVer : "—";
+  $("uAppBadge").className = "ubadge"; $("uAppBadge").textContent = "checking…";
+  $("uPiBadge").className = "ubadge"; $("uPiBadge").textContent = "checking…";
+  $("uCmd").textContent = inContainer
+    ? "pi-piper update"
+    : "git pull && npm install -g --ignore-scripts @earendil-works/pi-coding-agent@latest && pi update --extensions";
+  try {
+    const d = await fetch("/api/update-check").then((r) => r.json());
+    if (d.version) { appVersion = d.version; $("uAppVer").textContent = "v" + d.version; }
+    if (d.piVersion) { piVer = d.piVersion; $("uPiVer").textContent = "v" + d.piVersion; }
+    renderVersionLabel();
+    setBadge("uAppBadge", d.version, d.latestVersion);
+    setBadge("uPiBadge", d.piVersion, d.latestPiVersion);
+  } catch {
+    $("uAppBadge").textContent = "check failed";
+    $("uPiBadge").textContent = "check failed";
+  }
+}
+function closeUpdates() { $("updOverlay").classList.remove("show"); }
+$("version").onclick = () => openUpdates();
+$("uClose").onclick = closeUpdates;
+$("updOverlay").onclick = (e) => { if (e.target.id === "updOverlay") closeUpdates(); };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeUpdates(); });
+$("uCopyCmd").onclick = () => {
+  navigator.clipboard.writeText($("uCmd").textContent).then(() => toast("command copied"));
+};
+$("uRunExt").onclick = async () => {
+  const btn = $("uRunExt"), out = $("uExtOut");
+  btn.disabled = true; btn.textContent = "Updating…";
+  out.style.display = "block"; out.textContent = "Running pi update --extensions and --models…";
+  try {
+    const r = await fetch("/api/update-extensions", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+    }).then((x) => x.json());
+    const lines = [];
+    if (r.extensions?.output) lines.push("[extensions]\n" + r.extensions.output);
+    if (r.models?.output) lines.push("[models]\n" + r.models.output);
+    out.textContent = lines.join("\n\n") || (r.success ? "Up to date." : (r.error || "Update failed."));
+    if (r.success) { toast("extensions & model catalogs updated"); await reloadAfterProviderChange(); }
+    else toast("extension update reported an error", "warn");
+  } catch (e) {
+    out.textContent = e.message || "request failed";
+    toast("extension update failed", "error");
+  } finally {
+    btn.disabled = false; btn.textContent = "↻ Update extensions now";
+  }
+};
+
 // ================= theme =================
 $("theme").value = themeChoice;
 $("theme").onchange = (e) => {
@@ -2654,7 +2767,9 @@ async function init() {
     homePath = info.home || homePath;
     inContainer = !!info.inContainer;
     if (info.containerHost) containerHost = info.containerHost;
-    if (info.version) $("version").textContent = "v" + info.version;
+    if (info.version) appVersion = info.version;
+    if (info.piVersion) piVer = info.piVersion;
+    renderVersionLabel();
   } catch {}
   syncThinkingOptions(null); // full list until a model is known
   const r = await fetch("/api/sessions");

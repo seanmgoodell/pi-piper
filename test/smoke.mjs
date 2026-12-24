@@ -490,6 +490,10 @@ async function main() {
   const pRm1 = await req("POST", "/api/providers/remove", { body: { provider: "anthropic", kind: "auth" } });
   const pRm2 = await req("POST", "/api/providers/remove", { body: { provider: "ollama", kind: "custom" } });
   check("providers: remove clears auth and custom entries", pRm1.status === 200 && pRm2.status === 200 && pRm2.json?.auth?.length === 0 && pRm2.json?.custom?.length === 0, JSON.stringify(pRm2.json));
+  const infoVer = await req("GET", "/api/info");
+  check("info: reports installed piVersion", infoVer.status === 200 && infoVer.json?.piVersion === "0.0.0-stub", JSON.stringify(infoVer.json?.piVersion));
+  const extUp = await req("POST", "/api/update-extensions", { body: {} });
+  check("updates: POST /api/update-extensions runs pi update --extensions & --models", extUp.status === 200 && extUp.json?.success === true && /--extensions/.test(extUp.json?.extensions?.output || "") && /--models/.test(extUp.json?.models?.output || ""), JSON.stringify(extUp.json));
   ((await req("GET", "/api/sessions")).json ?? []).forEach((s) => { if (s.pid) childPids.add(s.pid); });
 
   // ---- session limit ----
