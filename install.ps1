@@ -1,4 +1,4 @@
-﻿# pi-piper installer for Windows (container-based).
+# pi-piper installer for Windows (container-based).
 #
 #   irm https://raw.githubusercontent.com/seanmgoodell/pi-piper/main/install.ps1 | iex
 #
@@ -8,6 +8,18 @@
 #   $env:PI_PIPER_IMAGE      container image (default: ghcr.io/seanmgoodell/pi-piper:latest)
 #   $env:PI_PIPER_NO_OPEN    set to "1" to skip opening the browser
 $ErrorActionPreference = "Stop"
+
+function Test-RuntimeReady([string]$Name) {
+  if (-not (Get-Command $Name -ErrorAction SilentlyContinue)) { return $false }
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    & $Name info 2>&1 | Out-Null
+    return ($LASTEXITCODE -eq 0)
+  } finally {
+    $ErrorActionPreference = $prev
+  }
+}
 
 $DefaultImage = "ghcr.io/seanmgoodell/pi-piper:latest"
 $DefaultPort  = 4747
@@ -25,18 +37,14 @@ function Find-Runtime {
       Write-Error "PI_PIPER_RUNTIME=$($env:PI_PIPER_RUNTIME) not found in PATH."
       exit 1
     }
-    & $env:PI_PIPER_RUNTIME info *> $null
-    if ($LASTEXITCODE -ne 0) {
+    if (-not (Test-RuntimeReady $env:PI_PIPER_RUNTIME)) {
       Write-Error "$($env:PI_PIPER_RUNTIME) is not running. Start it and re-run this installer."
       exit 1
     }
     return $env:PI_PIPER_RUNTIME
   }
   foreach ($cand in @("docker", "podman")) {
-    if (Get-Command $cand -ErrorAction SilentlyContinue) {
-      & $cand info *> $null
-      if ($LASTEXITCODE -eq 0) { return $cand }
-    }
+    if (Test-RuntimeReady $cand) { return $cand }
   }
   return $null
 }
@@ -110,12 +118,44 @@ if (-not (Test-Path $ConfigFile)) {
 }
 $cfg = Get-Content $ConfigFile -Raw | ConvertFrom-Json
 
-$rt = if ($cfg.runtime -and (Get-Command $cfg.runtime -ErrorAction SilentlyContinue)) { $cfg.runtime }
-      elseif ((Get-Command docker -ErrorAction SilentlyContinue) -and (& docker info *> $null; $LASTEXITCODE -eq 0)) { "docker" }
-      elseif ((Get-Command podman -ErrorAction SilentlyContinue) -and (& podman info *> $null; $LASTEXITCODE -eq 0)) { "podman" }
-      elseif (Get-Command docker -ErrorAction SilentlyContinue) { "docker" }
-      elseif (Get-Command podman -ErrorAction SilentlyContinue) { "podman" }
-      else { Write-Error "Neither docker nor podman found in PATH."; exit 1 }
+function Test-RuntimeReady([string]$Name) {
+  if (-not (Get-Command $Name -ErrorAction SilentlyContinue)) { return $false }
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    & $Name info 2>&1 | Out-Null
+    return ($LASTEXITCODE -eq 0)
+  } finally {
+    $ErrorActionPreference = $prev
+  }
+}
+
+function Invoke-Quiet([scriptblock]$Block) {
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  try {
+    & $Block 2>&1 | Out-Null
+    return ($LASTEXITCODE -eq 0)
+  } finally {
+    $ErrorActionPreference = $prev
+  }
+}
+
+$rt = $null
+if ($cfg.runtime -and (Get-Command $cfg.runtime -ErrorAction SilentlyContinue)) {
+  $rt = $cfg.runtime
+} elseif (Test-RuntimeReady "docker") {
+  $rt = "docker"
+} elseif (Test-RuntimeReady "podman") {
+  $rt = "podman"
+} elseif (Get-Command docker -ErrorAction SilentlyContinue) {
+  $rt = "docker"
+} elseif (Get-Command podman -ErrorAction SilentlyContinue) {
+  $rt = "podman"
+} else {
+  Write-Error "Neither docker nor podman found in PATH."
+  exit 1
+}
 
 $url = "http://127.0.0.1:$($cfg.port)"
 
@@ -126,15 +166,14 @@ function Open-Ui {
 
 function Wait-Healthy {
   for ($i = 0; $i -lt 30; $i++) {
-    & $rt exec $cfg.container curl -fsS "http://127.0.0.1:$($cfg.port)/healthz" *> $null
-    if ($LASTEXITCODE -eq 0) { return $true }
+    if (Invoke-Quiet { & $rt exec $cfg.container curl -fsS "http://127.0.0.1:$($cfg.port)/healthz" }) { return $true }
     Start-Sleep -Seconds 1
   }
   return $false
 }
 
 function Start-NewContainer {
-  & $rt rm -f $cfg.container *> $null
+  Invoke-Quiet { & $rt rm -f $cfg.container } | Out-Null
   & $rt run -d `
     --name $cfg.container `
     --restart unless-stopped `
@@ -147,15 +186,16 @@ function Start-NewContainer {
 }
 
 function Ensure-Running {
-  & $rt info *> $null
-  if ($LASTEXITCODE -ne 0) {
+  if (-not (Test-RuntimeReady $rt)) {
     Write-Error "$rt is not running. Start $rt first."
     exit 1
   }
-  $running = & $rt inspect -f "{{.State.Running}}" $cfg.container 2>$null
+  $prev = $ErrorActionPreference
+  $ErrorActionPreference = "Continue"
+  $running = (& $rt inspect -f "{{.State.Running}}" $cfg.container 2>$null)
+  $ErrorActionPreference = $prev
   if ($running -eq "true") { return }
-  & $rt inspect $cfg.container *> $null
-  if ($LASTEXITCODE -eq 0) {
+  if (Invoke-Quiet { & $rt inspect $cfg.container }) {
     & $rt start $cfg.container | Out-Null
   } else {
     Start-NewContainer
@@ -176,12 +216,11 @@ switch ($Command) {
     Open-Ui
   }
   "stop" {
-    & $rt stop $cfg.container *> $null
+    Invoke-Quiet { & $rt stop $cfg.container } | Out-Null
     Write-Host "pi-piper stopped."
   }
   "restart" {
-    & $rt restart $cfg.container *> $null
-    if ($LASTEXITCODE -ne 0) { Start-NewContainer }
+    if (-not (Invoke-Quiet { & $rt restart $cfg.container })) { Start-NewContainer }
     Wait-Healthy | Out-Null
     Write-Host "pi-piper restarted at $url"
   }
@@ -191,15 +230,15 @@ switch ($Command) {
     Start-NewContainer
     Wait-Healthy | Out-Null
     Write-Host "Updating installed pi extensions and model catalogs..."
-    & $rt exec $cfg.container pi update --extensions *> $null
-    & $rt exec $cfg.container pi update --models *> $null
-    & $rt restart $cfg.container *> $null
+    Invoke-Quiet { & $rt exec $cfg.container pi update --extensions } | Out-Null
+    Invoke-Quiet { & $rt exec $cfg.container pi update --models } | Out-Null
+    Invoke-Quiet { & $rt restart $cfg.container } | Out-Null
     Wait-Healthy | Out-Null
     Write-Host "pi-piper updated and running at $url"
   }
   "login" {
     Ensure-Running
-    Write-Host "Starting pi inside the container — type /login to authenticate, then /quit."
+    Write-Host "Starting pi inside the container - type /login to authenticate, then /quit."
     & $rt exec -it $cfg.container pi
   }
   "workspace" {
@@ -216,7 +255,7 @@ switch ($Command) {
     $cfg | ConvertTo-Json | Set-Content -Path $ConfigFile -Encoding UTF8
     Start-NewContainer
     Wait-Healthy | Out-Null
-    Write-Host "Workspace updated to $ws — pi-piper running at $url"
+    Write-Host "Workspace updated to $ws - pi-piper running at $url"
   }
   "logs" {
     & $rt logs -f $cfg.container
@@ -228,7 +267,7 @@ switch ($Command) {
     Write-Host "Image:     $($cfg.image)"
   }
   "uninstall" {
-    & $rt rm -f $cfg.container *> $null
+    Invoke-Quiet { & $rt rm -f $cfg.container } | Out-Null
     $shortcut = Join-Path ([Environment]::GetFolderPath("Programs")) "pi-piper.lnk"
     Remove-Item -Force -ErrorAction SilentlyContinue $shortcut, $ConfigFile, (Join-Path $InstallDir "pi-piper.cmd"), (Join-Path $InstallDir "pi-piper.ps1")
     Write-Host "pi-piper uninstalled."
@@ -254,7 +293,7 @@ Commands:
     exit 1
   }
 }
-'@ | Set-Content -Path $HelperPs1 -Encoding UTF8
+'@ | Set-Content -Path $HelperPs1 -Encoding ASCII
 
 @"
 @echo off
@@ -277,7 +316,7 @@ try {
   $sc.TargetPath = "powershell.exe"
   $sc.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$HelperPs1`" start"
   $sc.WorkingDirectory = $workspace
-  $sc.Description = "pi-piper — local web GUI for the pi coding agent"
+  $sc.Description = "pi-piper - local web GUI for the pi coding agent"
   $sc.Save()
 } catch {
   Write-Warning "Could not create Start Menu shortcut: $_"
@@ -291,8 +330,12 @@ $env:PI_PIPER_NO_OPEN = "1"
 $env:PI_PIPER_NO_OPEN = $prevNoOpen
 
 # ---- 8. First-run login check ----
-& $rt exec $Container test -f /home/pi/.pi/agent/auth.json *> $null
-if ($LASTEXITCODE -ne 0) {
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+& $rt exec $Container test -f /home/pi/.pi/agent/auth.json 2>&1 | Out-Null
+$hasAuth = ($LASTEXITCODE -eq 0)
+$ErrorActionPreference = $prevEap
+if (-not $hasAuth) {
   Write-Host ""
   Write-Host "First-time setup: pi needs a model provider login (stored in volume '$Volume')."
   if ([Environment]::UserInteractive -and -not [Console]::IsInputRedirected) {
