@@ -419,7 +419,8 @@ UPDATED_RC=""
 ensure_path_in_rc() {
   rc="$1"
   [ -n "$rc" ] || return 0
-  if [ -f "$rc" ] && grep -q '\.local/bin' "$rc" 2>/dev/null; then
+  # ignore commented-out lines (e.g. Oh My Zsh's default `# export PATH=.../.local/bin...`)
+  if [ -f "$rc" ] && grep -Eq '^[[:space:]]*[^#]*\.local/bin' "$rc" 2>/dev/null; then
     return 0
   fi
   printf '\n# Added by pi-piper installer\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$rc"
