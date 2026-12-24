@@ -2,8 +2,16 @@ name: Publish container image
 
 on:
   push:
+    branches:
+      - main
     tags:
       - "v*"
+    paths:
+      - Dockerfile
+      - server.mjs
+      - index.html
+      - package.json
+      - docker/**
   workflow_dispatch:
 
 permissions:
@@ -52,7 +60,7 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') && !contains(github.ref, '-') }}
-            type=raw,value=latest,enable=${{ github.event_name == 'workflow_dispatch' }}
+            type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch' }}
 
       - name: Build and push multi-arch image
         uses: docker/build-push-action@v6

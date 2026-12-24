@@ -1,12 +1,17 @@
 stages:
   - test
   - image
+  - maintenance
 
 # Node 22.19 is the minimum in package.json engines; Node 26 is what the
 # image ships.
 test:
   stage: test
   image: node:$NODE
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - when: on_success
   parallel:
     matrix:
       - NODE: ["22", "26"]
@@ -19,6 +24,10 @@ test:
 build-image:
   stage: image
   image: docker:cli
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+      when: never
+    - when: on_success
   services:
     - name: docker:dind
       alias: docker
@@ -66,3 +75,17 @@ build-image:
     - trivy image --input image.tar --scanners vuln --severity CRITICAL --exit-code 1
   after_script:
     - docker logs pp 2>&1 | tail -50 || true
+
+# Scheduled maintenance job: checks npm for a newer @earendil-works/pi-coding-agent
+# and opens a GitLab MR bumping ARG PI_VERSION in Dockerfile (which runs the full
+# test + build-image + Trivy pipeline). Configure a GitLab Pipeline Schedule +
+# masked CI/CD variable PI_UPDATE_TOKEN (Project Access Token: Developer, api +
+# write_repository).
+check-pi-update:
+  stage: maintenance
+  image: node:26-alpine
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule"
+  script:
+    - apk add --no-cache git
+    - node scripts/check-pi-update.mjs
