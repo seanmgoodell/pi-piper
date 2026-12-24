@@ -809,7 +809,8 @@ addEventListener("DOMContentLoaded", () => applyTheme(themeChoice));
 
       <div class="ppane" id="ppane-custom">
         <div class="ppresets">
-          <button type="button" data-preset="ollama">Ollama</button>
+          <button type="button" data-preset="ollama">Ollama (local)</button>
+          <button type="button" data-preset="ollama-cloud">Ollama Cloud</button>
           <button type="button" data-preset="lmstudio">LM Studio</button>
           <button type="button" data-preset="vllm">vLLM / OpenAI-compatible</button>
         </div>
@@ -2314,9 +2315,9 @@ function applyState(st) {
 }
 let promptedNoModels = false;
 async function loadModels() {
-  const s = active(); if (!s) return;
+  const s = active(); if (!s) return false;
   const r = await send({ type: "get_available_models" }, 30000, s.sid);
-  if (!r.success || !Array.isArray(r.data?.models)) return;
+  if (!r.success || !Array.isArray(r.data?.models)) return false;
   models = r.data.models;
   modelSel.innerHTML = "";
   const byProvider = new Map();
@@ -2342,6 +2343,7 @@ async function loadModels() {
     if (!promptedNoModels) { promptedNoModels = true; openProviders(true); }
   }
   refreshState();
+  return true;
 }
 modelSel.onchange = async () => {
   const [pid, mid] = modelSel.value.split("::");
@@ -2482,14 +2484,26 @@ function applyPreset(kind) {
     $("pCustId").value = "ollama";
     $("pCustUrl").value = `http://${host}:11434/v1`;
     $("pCustApi").value = "openai-completions";
+    $("pCustHint").textContent = inContainer
+      ? `Running in a container: use ${containerHost} to reach a server on your host machine.`
+      : "Local Ollama server running on this machine.";
+  } else if (kind === "ollama-cloud") {
+    $("pCustId").value = "ollama-cloud";
+    $("pCustUrl").value = "https://ollama.com/v1";
+    $("pCustApi").value = "openai-completions";
+    $("pCustHint").textContent = "Paste your Ollama Cloud API key below, then click Fetch models.";
   } else if (kind === "lmstudio") {
     $("pCustId").value = "lmstudio";
     $("pCustUrl").value = `http://${host}:1234/v1`;
     $("pCustApi").value = "openai-completions";
+    $("pCustHint").textContent = inContainer
+      ? `Running in a container: use ${containerHost} to reach LM Studio on your host machine.`
+      : "Local LM Studio server running on this machine.";
   } else {
     $("pCustId").value = "local-ai";
     $("pCustUrl").value = `http://${host}:8000/v1`;
     $("pCustApi").value = "openai-completions";
+    $("pCustHint").textContent = "Any OpenAI-compatible server base URL (ending in /v1).";
   }
   $("pFetchStatus").textContent = "";
 }
@@ -2522,9 +2536,23 @@ function renderConfiguredProviders(data) {
   $("pNotice").style.display = (!items.length && !models.length) ? "block" : "none";
 }
 
-async function reloadAfterProviderChange() {
+async function reloadAfterProviderChange(selectProvider, selectModelId) {
   for (const s of sessions.values()) { s.piAlive = true; s.exited = null; attachEvents(s); }
-  await loadModels();
+  renderedSid = null;
+  if (activeSid) await switchTo(activeSid);
+  let loaded = false;
+  for (let i = 0; i < 6; i++) {
+    const ok = await loadModels();
+    if (ok && (!selectProvider || models.some((m) => m.provider === selectProvider))) {
+      loaded = true;
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  if (loaded && selectProvider && selectModelId && activeSid) {
+    const r = await send({ type: "set_model", provider: selectProvider, modelId: selectModelId }, 15000, activeSid);
+    if (r.success) refreshState();
+  }
   renderBanner();
 }
 
@@ -2578,7 +2606,7 @@ $("pSaveApiKey").onclick = async () => {
     $("pApiKey").value = "";
     toast(`connected ${provider}`);
     renderConfiguredProviders(r);
-    await reloadAfterProviderChange();
+    await reloadAfterProviderChange(provider, null);
     closeProviders();
   } catch (e) { toast(e.message || "save failed", "error"); }
   finally { btn.disabled = false; btn.textContent = "Save & Connect"; }
@@ -2623,7 +2651,7 @@ $("pSaveCustom").onclick = async () => {
     if (!r.success) { toast(r.error || "failed to save provider", "error"); return; }
     toast(`connected ${provider} (${modelsList.length} model${modelsList.length === 1 ? "" : "s"})`);
     renderConfiguredProviders(r);
-    await reloadAfterProviderChange();
+    await reloadAfterProviderChange(provider, modelsList[0]);
     closeProviders();
   } catch (e) { toast(e.message || "save failed", "error"); }
   finally { btn.disabled = false; btn.textContent = "Save & Connect"; }
