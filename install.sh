@@ -414,7 +414,31 @@ if ! "$RT" exec "$CONTAINER" test -f /home/pi/.pi/agent/auth.json >/dev/null 2>&
   fi
 fi
 
-# ---- 9. Open browser and print summary ----
+# ---- 9. Ensure ~/.local/bin is on PATH in shell rc files ----
+UPDATED_RC=""
+ensure_path_in_rc() {
+  rc="$1"
+  [ -n "$rc" ] || return 0
+  if [ -f "$rc" ] && grep -q '\.local/bin' "$rc" 2>/dev/null; then
+    return 0
+  fi
+  printf '\n# Added by pi-piper installer\nexport PATH="$HOME/.local/bin:$PATH"\n' >> "$rc"
+  UPDATED_RC="${UPDATED_RC:+${UPDATED_RC}, }${rc}"
+}
+case ":$PATH:" in
+  *":$BIN_DIR:"*) ;;
+  *)
+    case "${SHELL:-}" in
+      */zsh)  ensure_path_in_rc "$HOME/.zshrc" ;;
+      */bash) ensure_path_in_rc "$HOME/.bashrc" ;;
+      *)      ensure_path_in_rc "$HOME/.profile" ;;
+    esac
+    [ -f "$HOME/.zshrc" ] && ensure_path_in_rc "$HOME/.zshrc"
+    [ -f "$HOME/.bashrc" ] && ensure_path_in_rc "$HOME/.bashrc"
+    ;;
+esac
+
+# ---- 10. Open browser and print summary ----
 if [ "${PI_PIPER_NO_OPEN:-0}" != "1" ]; then
   "$HELPER" open
 fi
@@ -428,7 +452,6 @@ else
   say "  Launcher:  ~/.local/share/applications/pi-piper.desktop"
 fi
 say "  CLI:       $HELPER (start | stop | update | login | workspace | logs)"
-case ":$PATH:" in
-  *":$BIN_DIR:"*) ;;
-  *) say "  Tip:       add $BIN_DIR to your PATH to run 'pi-piper' from anywhere." ;;
-esac
+if [ -n "$UPDATED_RC" ]; then
+  say "  PATH:      added ~/.local/bin to $UPDATED_RC (open a new shell or run 'source ${UPDATED_RC%%,*}' to use 'pi-piper')"
+fi
