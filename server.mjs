@@ -13,6 +13,8 @@
 //   GET  /api/dirs?path=...          -> directory listing (for the project picker)
 //   GET  /api/file?path=...          -> file preview (for the file peek panel)
 //   GET  /api/download?path=...      -> raw file transfer (Export HTML; no preview caps)
+//   POST /api/backup/export {includeAuth?} -> download Pi setup JSON
+//   POST /api/backup/restore?includeAuth=1 -> merge uploaded Pi setup JSON
 //   GET  /healthz                    -> { ok, version, sessions } (liveness probe for containers)
 //   GET  /                         -> the single-file UI
 //
@@ -47,6 +49,7 @@ import { dirname, basename, resolve, join, relative, isAbsolute } from "node:pat
 import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+import { BackupError, MAX_BACKUP_BYTES, makeBackup, restoreBackup } from "./backup.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PI_GUI_PORT || 4747);
@@ -114,12 +117,18 @@ function writeJsonAtomic(file, data, mode) {
     writeFileSync(tmp, JSON.stringify(data, null, 2) + "\n", mode ? { mode } : undefined);
     if (mode) { try { chmodSync(tmp, mode); } catch {} }
     renameSync(tmp, file); // atomic replace: a crash mid-write can't leave half a file
+    warned.delete(file);
+    return true;
   } catch (e) {
     if (!warned.has(file)) { warned.add(file); console.warn(`pi-piper: can't write ${file}: ${e.message}`); }
+    return false;
   }
 }
 
 // ---------------- pi provider config (auth.json / models.json) ----------------
+function saveProviderConfig(file, data, mode) {
+  if (!writeJsonAtomic(file, data, mode)) throw new Error(`Could not save ${basename(file)}; check that pi's config directory and file are writable`);
+}
 const PROVIDER_ID_RE = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const ALLOWED_APIS = new Set(["openai-completions", "openai-responses", "anthropic-messages", "google-generative-ai"]);
 
@@ -319,8 +328,21 @@ function startPi(sess) {
 
       if (rec.type === "response") {
         const p = sess.pending.get(rec.id);
-        if (p) { sess.pending.delete(rec.id); p.resolve(rec); }
+        if (!p) continue;
+        sess.pending.delete(rec.id);
+        if (p.type === "get_state" && rec.success && rec.data) {
+          const file = rec.data.sessionFile || null;
+          if (file !== sess.sessionFile) {
+            sess.sessionFile = file;
+            saveSessions();
+          }
+        }
+        p.resolve(rec);
       } else {
+        if (rec.type === "bash_execution_update") {
+          const clientId = sess.pending.get(rec.id)?.bashClientId;
+          if (clientId !== undefined) rec.id = clientId;
+        }
         if (rec.type === "session_info_changed" && typeof rec.name === "string") {
           sess.name = rec.name || null;
           saveSessions();
@@ -337,15 +359,8 @@ function startPi(sess) {
 
   sess.piAlive = true;
 
-  // learn which session file this pi is writing (for restart continuity)
-  sendCommand(sess, { type: "get_state" }, 10000)
-    .then((rec) => {
-      if (sess.pi === pi && rec.success && rec.data?.sessionFile) {
-        sess.sessionFile = rec.data.sessionFile;
-        saveSessions();
-      }
-    })
-    .catch(() => {});
+  // Learn which session file this pi is writing (for restart continuity).
+  sendCommand(sess, { type: "get_state" }, 10000).catch(() => {});
 }
 
 // documented orderly shutdown: close stdin so pi can dispose and exit, escalate if it lingers
@@ -396,6 +411,18 @@ function broadcast(sess, rec) {
 
 // ---------------- commands ----------------
 
+const SESSION_CHANGING_COMMANDS = new Set(["new_session", "switch_session", "fork", "clone"]);
+
+async function forwardCommand(sess, cmd, timeout) {
+  const child = sess.pi;
+  const rec = await sendCommand(sess, cmd, timeout);
+  if (rec.success && !rec.data?.cancelled && child === sess.pi && SESSION_CHANGING_COMMANDS.has(cmd.type)) {
+    // These responses don’t include the new path. Refresh it before acknowledging the change.
+    await sendCommand(sess, { type: "get_state" }, 10000).catch(() => {});
+  }
+  return rec;
+}
+
 function sendCommand(sess, cmd, timeoutMs) {
   if (!sess.piAlive || !sess.pi) return Promise.reject(new Error("pi is not running"));
   if (cmd.type === "extension_ui_response") {
@@ -409,6 +436,9 @@ function sendCommand(sess, cmd, timeoutMs) {
       if (sess.pending.delete(id)) rej(new Error(`timeout after ${timeoutMs}ms: ${cmd.type}`));
     }, timeoutMs);
     sess.pending.set(id, {
+      type: cmd.type,
+      // Keep the unique bridge ID for RPC matching, but use the caller's ID on SSE updates.
+      bashClientId: cmd.type === "bash" && typeof cmd.id === "string" ? cmd.id : undefined,
       resolve: (rec) => { clearTimeout(t); res(rec); },
       reject: (e) => { clearTimeout(t); rej(e); },
     });
@@ -508,13 +538,14 @@ function fileContents(p) {
 
 // ---------------- http plumbing ----------------
 
-function readBody(req) {
+function readBody(req, maxBytes = 50e6) {
   return new Promise((res, rej) => {
     const chunks = [];
     let size = 0;
     req.on("data", (c) => {
+      if (size > maxBytes) return; // drain the rest without buffering, so the client can receive the 413
       size += c.length; // byte-accurate (c is a Buffer)
-      if (size > 50e6) { rej(new Error("body too large")); req.destroy(); return; }
+      if (size > maxBytes) { chunks.length = 0; rej(new BackupError("Request body too large", 413)); return; }
       chunks.push(c);
     });
     req.on("end", () => res(Buffer.concat(chunks).toString("utf8")));
@@ -526,8 +557,8 @@ function sendJson(res, code, obj) {
   res.writeHead(code, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(s), "Cache-Control": "no-store" });
   res.end(s);
 }
-async function readJson(req) {
-  const body = await readBody(req);
+async function readJson(req, maxBytes) {
+  const body = await readBody(req, maxBytes);
   try { return body ? JSON.parse(body) : {}; } catch { return null; }
 }
 
@@ -663,6 +694,36 @@ async function handle(req, res) {
       return;
     }
 
+    if (req.method === "POST" && u.pathname === "/api/backup/export") {
+      const options = await readJson(req, 1024);
+      if (!options || typeof options !== "object" || Array.isArray(options)) throw new BackupError("Invalid backup options");
+      const backup = makeBackup(AGENT_DIR, options.includeAuth === true);
+      res.writeHead(200, {
+        "Content-Type": "application/json",
+        "Content-Disposition": 'attachment; filename="pi-piper-setup.json"',
+        "Content-Length": Buffer.byteLength(backup),
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      });
+      res.end(backup);
+      return;
+    }
+
+    if (req.method === "POST" && u.pathname === "/api/backup/restore") {
+      const backup = await readJson(req, MAX_BACKUP_BYTES);
+      let restored;
+      try {
+        restored = restoreBackup(AGENT_DIR, backup, u.searchParams.get("includeAuth") === "1");
+      } catch (e) {
+        if (e instanceof BackupError) throw e;
+        console.error("SETUP RESTORE ERROR", e.message);
+        throw new BackupError("Could not restore the backup. Check permissions and disk space; some files may already have been restored.", 500);
+      }
+      if (Object.values(restored).some(Boolean)) await restartAllSessions();
+      sendJson(res, 200, { success: true, restored, ...listProviders() });
+      return;
+    }
+
     if (req.method === "POST" && u.pathname === "/api/providers/apikey") {
       const t = await readJson(req);
       if (!t) { sendJson(res, 400, { error: "invalid JSON body" }); return; }
@@ -672,7 +733,7 @@ async function handle(req, res) {
       if (!apiKey) { sendJson(res, 400, { error: "apiKey is required" }); return; }
       const cur = readJsonObj(AUTH_FILE);
       cur[provider] = { type: "api_key", key: apiKey };
-      writeJsonAtomic(AUTH_FILE, cur, 0o600);
+      saveProviderConfig(AUTH_FILE, cur, 0o600);
       await restartAllSessions();
       sendJson(res, 200, { success: true, provider, ...listProviders() });
       return;
@@ -711,13 +772,13 @@ async function handle(req, res) {
           return m;
         }),
       };
-      writeJsonAtomic(MODELS_FILE, cur, 0o600);
+      saveProviderConfig(MODELS_FILE, cur, 0o600);
       // Set defaultProvider/defaultModel if none is set yet so first-run picks it up automatically
       const settings = readJsonObj(SETTINGS_FILE);
       if (!settings.defaultProvider) {
         settings.defaultProvider = provider;
         settings.defaultModel = modelsList[0];
-        writeJsonAtomic(SETTINGS_FILE, settings);
+        saveProviderConfig(SETTINGS_FILE, settings);
       }
       await restartAllSessions();
       sendJson(res, 200, { success: true, provider, models: modelsList, ...listProviders() });
@@ -741,11 +802,11 @@ async function handle(req, res) {
       if (kind === "auth") {
         const cur = readJsonObj(AUTH_FILE);
         delete cur[provider];
-        writeJsonAtomic(AUTH_FILE, cur, 0o600);
+        saveProviderConfig(AUTH_FILE, cur, 0o600);
       } else if (kind === "custom") {
         const cur = readJsonObj(MODELS_FILE);
         if (cur.providers && typeof cur.providers === "object") delete cur.providers[provider];
-        writeJsonAtomic(MODELS_FILE, cur, 0o600);
+        saveProviderConfig(MODELS_FILE, cur, 0o600);
       } else {
         sendJson(res, 400, { error: "kind must be 'auth' or 'custom'" });
         return;
@@ -826,7 +887,7 @@ async function handle(req, res) {
       const sess = sessions.get(sid);
       if (!sess) { sendJson(res, 404, { error: "no such session: " + sid }); return; }
       const timeout = Number(timeoutMs) || 60000;
-      const rec = await sendCommand(sess, command, timeout).catch((e) => ({ type: "response", success: false, error: e.message }));
+      const rec = await forwardCommand(sess, command, timeout).catch((e) => ({ type: "response", success: false, error: e.message }));
       sendJson(res, rec.success ? 200 : 502, rec);
       return;
     }
@@ -863,6 +924,7 @@ async function handle(req, res) {
 
     sendJson(res, 404, { error: "not found" });
   } catch (e) {
+    if (e instanceof BackupError && !res.headersSent) { sendJson(res, e.status, { error: e.message }); return; }
     console.error("HANDLER ERROR", e.stack);
     if (!res.headersSent) sendJson(res, e.code === "ENOENT" ? 400 : 500, { error: e.message });
     else res.destroy();

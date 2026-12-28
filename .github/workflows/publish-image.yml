@@ -9,6 +9,7 @@ on:
     paths:
       - Dockerfile
       - server.mjs
+      - backup.mjs
       - index.html
       - package.json
       - docker/**

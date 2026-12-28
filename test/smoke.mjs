@@ -7,7 +7,7 @@
 // (pre-fix) can crash the whole server, so it runs LAST.
 import { spawn, spawnSync } from "node:child_process";
 import {
-  mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, existsSync,
+  mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, existsSync, statSync, symlinkSync,
 } from "node:fs";
 import { tmpdir, networkInterfaces } from "node:os";
 import { join, resolve, dirname } from "node:path";
@@ -139,9 +139,12 @@ async function main() {
   const stubLog = join(tmp, "stub.log");
 
   const stubSessionFile = join(tmp, "stub-session.jsonl"); // must exist for boot-restore resume
-  writeFileSync(stubSessionFile, "{\"type\":\"session\",\"version\":3}\n");
+  const newSessionFile = `${stubSessionFile}.new`;
+  for (const file of [stubSessionFile, newSessionFile]) writeFileSync(file, "{\"type\":\"session\",\"version\":3}\n");
+  // Exercise server defaults even when the runner is itself a configured pi-piper container.
+  const baseEnv = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^PI_GUI_/i.test(k)));
   const serverEnv = () => ({
-    ...process.env,
+    ...baseEnv,
     PI_GUI_PORT: String(PORT),
     PI_GUI_CWD: tmp,
     PI_BIN: join(ROOT, "test", "stub-pi.sh"),
@@ -338,7 +341,7 @@ async function main() {
   {
     const dir = join(tmp, "moved");
     mkdirSync(dir);
-    writeFileSync(join(dir, "server.mjs"), readFileSync(join(ROOT, "server.mjs"))); // no index.html beside it
+    for (const file of ["server.mjs", "backup.mjs"]) writeFileSync(join(dir, file), readFileSync(join(ROOT, file))); // no index.html
     const port2 = PORT + 1;
     const s2 = spawn("node", [join(dir, "server.mjs")], { env: { ...serverEnv(), PI_GUI_PORT: String(port2), PI_GUI_STATE_DIR: join(tmp, "state2") }, stdio: "ignore" });
     const get2 = () => new Promise((res_) => {
@@ -388,6 +391,9 @@ async function main() {
   check("SSE: full run observed (agent_start → agent_settled)", sse0.has("agent_start") && sse0.has("message_end") && sse0.has("agent_settled"), JSON.stringify(sse0.events.map((e) => e.type)));
   const br = await req("POST", "/api/command", { body: { sid: s0.sid, command: { type: "bash", command: "echo hi", id: "b1" }, timeoutMs: 10000 } });
   check("bash command returns stub output + exit code", br.json?.data?.output === "stub:echo hi\n" && br.json?.data?.exitCode === 0, JSON.stringify(br.json));
+  await sleepUntil(() => sse0.has("bash_execution_update"), 2000);
+  const bashUpdate = sse0.events.find((e) => e.type === "bash_execution_update");
+  check("bash SSE: streamed output is tagged with the browser command id", bashUpdate?.id === "b1" && bashUpdate?.delta === "stub:echo hi\n", JSON.stringify(bashUpdate));
   const gm = await req("POST", "/api/command", { body: { sid: s0.sid, command: { type: "get_messages" }, timeoutMs: 5000 } });
   check("get_messages succeeds", gm.json?.success === true, JSON.stringify(gm.json));
   const sm = await req("POST", "/api/command", { body: { sid: s0.sid, command: { type: "set_model", provider: "stub", modelId: "stub-model" }, timeoutMs: 5000 } });
@@ -409,6 +415,20 @@ async function main() {
   const entriesR = stubLogEntries(stubLog);
   check("restart: resumed with --session <file> (continuity)", entriesR.some((e) => e.pid === rr.json?.pid && e.event === `argv --mode rpc --session ${stubSessionFile}`), JSON.stringify(entriesR.filter((e) => e.pid === rr.json?.pid).map((e) => e.event)));
   sse0.close();
+
+  const storedPath = () => JSON.parse(readFileSync(join(tmp, "sessions.json"), "utf8"))[0]?.sessionFile;
+  const sessionCommand = (command) => req("POST", "/api/command", { body: { sid: s0.sid, command } });
+  const fresh = await sessionCommand({ type: "new_session" });
+  check("sessions: new_session persists the new path before replying", fresh.json?.success && storedPath() === newSessionFile, storedPath());
+  const cancelled = await sessionCommand({ type: "switch_session" });
+  check("sessions: cancelling switch_session keeps the current path", cancelled.json?.data?.cancelled && storedPath() === newSessionFile, storedPath());
+  const switched = await sessionCommand({ type: "switch_session", sessionPath: stubSessionFile });
+  check("sessions: switch_session persists the selected path", switched.json?.success && storedPath() === stubSessionFile, storedPath());
+  await sessionCommand({ type: "switch_session", sessionPath: newSessionFile });
+  const resumed = await req("POST", "/api/restart", { body: { sid: s0.sid } });
+  if (resumed.json?.pid) childPids.add(resumed.json.pid);
+  const resumedState = await sessionCommand({ type: "get_state" });
+  check("restart: resumes the latest conversation after a session change", resumedState.json?.data?.sessionFile === newSessionFile, JSON.stringify(resumedState.json));
 
   // ---- graceful close (documented orderly shutdown via stdin) ----
   const cs3 = await req("POST", "/api/sessions", { body: { cwd: tmp } });
@@ -479,6 +499,17 @@ async function main() {
   check("providers: GET /api/providers returns empty lists initially", p0.status === 200 && p0.json?.auth?.length === 0 && p0.json?.custom?.length === 0, JSON.stringify(p0.json));
   const pBad = await req("POST", "/api/providers/apikey", { body: { provider: "../bad", apiKey: "sk-test" } });
   check("providers: invalid provider id rejected (400)", pBad.status === 400, `got ${pBad.status}`);
+  const agentDir = join(tmp, "agent");
+  writeFileSync(agentDir, "not a directory"); // reliably fails writes, even when running as root
+  const pidsBefore = (await req("GET", "/api/sessions")).json.map((s) => s.pid);
+  const failedWrites = await Promise.all([
+    req("POST", "/api/providers/apikey", { body: { provider: "anthropic", apiKey: "sk-test-secret-123" } }),
+    req("POST", "/api/providers/custom", { body: { provider: "ollama", baseUrl: "http://localhost:11434/v1", models: ["test"] } }),
+    req("POST", "/api/providers/remove", { body: { provider: "anthropic", kind: "auth" } }),
+  ]);
+  const pidsAfter = (await req("GET", "/api/sessions")).json.map((s) => s.pid);
+  check("providers: failed writes return an error without restarting pi or exposing the key", failedWrites.every((r) => r.status === 500 && /Could not save/.test(r.json?.error || "") && !r.text.includes("sk-test-secret-123")) && String(pidsBefore) === String(pidsAfter), JSON.stringify(failedWrites.map((r) => [r.status, r.json?.error])));
+  rmSync(agentDir);
   const pKey = await req("POST", "/api/providers/apikey", { body: { provider: "anthropic", apiKey: "sk-test-secret-123" } });
   const pAfterKey = await req("GET", "/api/providers");
   const authOnDisk = existsSync(join(tmp, "agent", "auth.json")) ? JSON.parse(readFileSync(join(tmp, "agent", "auth.json"), "utf8")) : null;
@@ -488,6 +519,62 @@ async function main() {
   const settingsOnDisk = existsSync(join(tmp, "agent", "settings.json")) ? JSON.parse(readFileSync(join(tmp, "agent", "settings.json"), "utf8")) : null;
   const m0 = modelsOnDisk?.providers?.ollama?.models?.[0];
   check("providers: custom server saved to models.json + default set", pCust.status === 200 && modelsOnDisk?.providers?.ollama?.baseUrl === "http://localhost:11434/v1" && m0?.reasoning === true && m0?.contextWindow === 65536 && m0?.maxTokens === 8192 && Array.isArray(m0?.input) && m0.input.includes("image") && settingsOnDisk?.defaultProvider === "ollama", JSON.stringify({ status: pCust.status, modelsOnDisk }));
+  // ---- portable backups: export from one agent directory, restore into a different one ----
+  const demoSkill = join(agentDir, "skills", "demo");
+  mkdirSync(demoSkill, { recursive: true });
+  writeFileSync(join(demoSkill, "SKILL.md"), "# Demo\n");
+  const asset = Buffer.from([0, 1, 250, 255]);
+  writeFileSync(join(demoSkill, "asset.bin"), asset, { mode: 0o700 });
+  symlinkSync(join(agentDir, "auth.json"), join(demoSkill, "not-a-skill-file"));
+  const exp = await req("POST", "/api/backup/export", { body: {} });
+  check("backup: exports a private JSON attachment with skills, providers and defaults but without auth or symlinks",
+    exp.status === 200 && exp.headers?.["cache-control"] === "no-store" && /^attachment/.test(exp.headers?.["content-disposition"] || "") &&
+    exp.json?.skills?.length === 2 && exp.json?.providers?.ollama && exp.json?.defaults?.defaultModel === "qwen3-coder" &&
+    !Object.hasOwn(exp.json, "auth") && !exp.text.includes("sk-test-secret-123"), exp.status);
+  const sensitive = await req("POST", "/api/backup/export", { body: { includeAuth: true } });
+  check("backup: saved logins are exported only by request", sensitive.json?.auth?.anthropic?.key === "sk-test-secret-123", sensitive.status);
+  const foreignExport = await req("POST", "/api/backup/export", { body: { includeAuth: true }, headers: { Origin: "https://foreign.example" } });
+  check("backup: cross-origin credential export is refused", foreignExport.status === 403, foreignExport.status);
+
+  const destAgent = join(tmp, "backup-target");
+  const targetSkill = join(destAgent, "skills", "demo");
+  mkdirSync(targetSkill, { recursive: true });
+  writeFileSync(join(targetSkill, "SKILL.md"), "old skill content");
+  writeFileSync(join(destAgent, "settings.json"), JSON.stringify({ defaultProvider: "existing", theme: "existing-theme" }));
+  writeFileSync(join(destAgent, "models.json"), JSON.stringify({ providers: { existing: { baseUrl: "http://localhost" } } }));
+  const dest = await startExtra(PORT + 11, { PI_CODING_AGENT_DIR: destAgent });
+  try {
+    const restore = (body, includeAuth = false) => req("POST", "/api/backup/restore" + (includeAuth ? "?includeAuth=1" : ""), { port: dest.port, body });
+    const currentPid = async () => (await dest.get("/api/sessions")).json?.[0]?.pid;
+    const originalPid = await currentPid();
+    const bad = await restore({ ...exp.json, skills: [...exp.json.skills, { path: "../invalid", data: "", executable: false }] });
+    check("restore: invalid paths are rejected before writing or restarting", bad.status === 400 && await currentPid() === originalPid && readFileSync(join(targetSkill, "SKILL.md"), "utf8") === "old skill content", bad.status);
+    const future = await restore({ ...exp.json, version: 99 });
+    check("restore: unknown backup versions are rejected", future.status === 400, future.status);
+    const oversized = await restore("x".repeat(12 * 1024 * 1024));
+    check("restore: oversized backup returns 413", oversized.status === 413, oversized.status);
+    // A local symlink must not be followed, even when the uploaded path looks normal.
+    symlinkSync(demoSkill, join(destAgent, "skills", "linked"), "dir");
+    const linked = await restore({ ...exp.json, skills: [{ path: "linked/SKILL.md", data: "", executable: false }] });
+    check("restore: existing symlink destinations are refused", linked.status === 409 && await currentPid() === originalPid, linked.status);
+
+    const imported = await restore(sensitive.json);
+    const providerMap = JSON.parse(readFileSync(join(destAgent, "models.json"), "utf8")).providers;
+    const importedSettings = JSON.parse(readFileSync(join(destAgent, "settings.json"), "utf8"));
+    check("restore: merges providers and model defaults, preserves unrelated settings, and restarts pi", imported.status === 200 &&
+      imported.json?.restored?.providers === 1 && providerMap.ollama && providerMap.existing && importedSettings.defaultProvider === "ollama" &&
+      importedSettings.theme === "existing-theme" && await currentPid() !== originalPid, imported.status);
+    check("restore: replaces matching skills and preserves binary assets and executable bits", imported.json?.restored?.skillFiles === 2 &&
+      readFileSync(join(targetSkill, "SKILL.md"), "utf8") === "# Demo\n" && readFileSync(join(targetSkill, "asset.bin")).equals(asset) &&
+      (process.platform === "win32" || !!(statSync(join(targetSkill, "asset.bin")).mode & 0o100)));
+    check("restore: skips logins unless explicitly requested", imported.json?.restored?.credentials === 0 && !existsSync(join(destAgent, "auth.json")));
+    const authImport = await restore(sensitive.json, true);
+    const loginPath = join(destAgent, "auth.json");
+    check("restore: opt-in writes logins privately without echoing the secrets", authImport.json?.restored?.credentials === 1 &&
+      !authImport.text.includes("sk-test-secret-123") && JSON.parse(readFileSync(loginPath, "utf8")).anthropic.key === "sk-test-secret-123" &&
+      (process.platform === "win32" || (statSync(loginPath).mode & 0o077) === 0), authImport.status);
+  } finally { await dest.stop(); }
+
   const pRm1 = await req("POST", "/api/providers/remove", { body: { provider: "anthropic", kind: "auth" } });
   const pRm2 = await req("POST", "/api/providers/remove", { body: { provider: "ollama", kind: "custom" } });
   check("providers: remove clears auth and custom entries", pRm1.status === 200 && pRm2.status === 200 && pRm2.json?.auth?.length === 0 && pRm2.json?.custom?.length === 0, JSON.stringify(pRm2.json));
@@ -564,8 +651,9 @@ async function main() {
   for (let i = 0; i < 75; i++) { const r = await req("GET", "/api/info"); if (r.status === 200) { restored = true; break; } await sleep(200); }
   const restoredList = restored ? ((await req("GET", "/api/sessions")).json ?? []) : [];
   check("boot: server restarts and restores sessions", restored && restoredList.length >= Math.min(beforeBoot.length, 5), `before=${beforeBoot.length} after=${restoredList.length}`);
-  const entriesB = stubLogEntries(stubLog);
-  check("boot: restored sessions resume with --session <file>", restoredList.some((s) => entriesB.some((e) => e.pid === s.pid && e.event === `argv --mode rpc --session ${stubSessionFile}`)), JSON.stringify(restoredList.map((s) => s.pid)));
+  const reopenedChangedSession = await sleepUntil(() => stubLogEntries(stubLog).some((e) =>
+    restoredList.some((s) => e.pid === s.pid) && e.event === `argv --mode rpc --session ${newSessionFile}`), 2000);
+  check("boot: restored sessions include the changed conversation", reopenedChangedSession, JSON.stringify(restoredList.map((s) => s.pid)));
 
   // ---- EPIPE survival (destructive: runs last) ----
   const cs = await req("POST", "/api/sessions", { body: { cwd: tmp } });
@@ -584,7 +672,7 @@ async function main() {
 }
 
 main()
-  .catch((e) => { console.log("SUITE ERROR:", e); })
+  .catch((e) => { check("smoke suite runs to completion", false, e.stack || e); })
   .finally(async () => {
     for (const pid of childPids) { try { process.kill(pid, "SIGKILL"); } catch {} }
     if (server) { try { server.kill("SIGKILL"); } catch {} }

@@ -57,7 +57,7 @@ RUN apk add --no-cache --virtual .user-tools shadow \
  && chown pi:pi /workspace
 
 WORKDIR /app
-COPY --chown=root:root package.json server.mjs index.html ./
+COPY --chown=root:root package.json server.mjs backup.mjs index.html ./
 COPY --chown=root:root assets ./assets
 COPY --chown=root:root --chmod=0755 docker/entrypoint.sh /usr/local/bin/pi-piper-entrypoint
 
@@ -73,7 +73,7 @@ WORKDIR /workspace
 EXPOSE 4747
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD curl -fsS http://127.0.0.1:4747/healthz || exit 1
+  CMD curl -fsS "http://127.0.0.1:${PI_GUI_PORT:-4747}/healthz" || exit 1
 
 ENTRYPOINT ["tini", "--", "pi-piper-entrypoint"]
 CMD ["node", "/app/server.mjs"]

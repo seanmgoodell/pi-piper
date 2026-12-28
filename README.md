@@ -361,6 +361,30 @@ Type `/` to see available commands (pi built-ins, prompt templates, skills,
 extension commands). `↑↓` to navigate, `Tab`/`Enter` to select.
 Prompt-template arguments (`/refactor`) are sent as-is — pi expands them.
 
+### Back up or move your Pi setup
+
+Open **Providers → Backup & Restore → Download backup** to save a JSON file.
+On the destination, open the same tab and choose **Restore from file**.
+The backup includes user skills under `~/.pi/agent/skills/` (or the
+`PI_CODING_AGENT_DIR` equivalent), their regular supporting files, custom
+provider/model definitions from `models.json`, and model defaults. It works
+between native and container installations. The file limit is 12 MiB.
+
+**Include saved API keys and OAuth logins** is off by default. To transfer
+`auth.json` entries, enable it when downloading **and** when restoring, or just
+sign in again on the destination. Backups are unencrypted, and custom provider
+settings can contain keys even with that box off. Keep them private and only
+restore trusted files: skills and custom providers can carry instructions or
+commands that Pi may use later.
+
+Restore merges into the existing setup. It replaces matching skill files,
+provider entries, and (if selected) logins, applies the backed-up model
+defaults, preserves unrelated entries, and restarts open Pi sessions. Finish
+any active work before restoring. Chat history, extensions, packages, symlinks,
+project skills, and skills from other configured directories aren’t included.
+Move those separately if needed, and check host-specific model URLs and
+environment variables on the destination.
+
 ### Bash mode
 Type `!` to run a shell command directly in the session's cwd — output streams
 live into the transcript (e.g. `!git status`). Bypasses the LLM.
@@ -414,6 +438,8 @@ finishes or pi exits (`PI_GUI_NOTIFY=0` off). Not available on Windows.
 | `GET /api/dirs?path=...` | directory listing for the picker |
 | `GET /api/file?path=...` | file preview for the peek drawer (≤1MB, first 800 lines; 403 outside the sessions' folders) |
 | `GET /api/download?path=...` | raw full-file transfer (Export HTML; same folder rule) |
+| `POST /api/backup/export` `{includeAuth?}` | download a versioned setup backup; logins excluded by default |
+| `POST /api/backup/restore?includeAuth=1` | merge a setup backup JSON body; omit the query flag to skip saved logins |
 
 Browser requests to `/api/*` must be same-origin (`Origin` / `Sec-Fetch-Site`
 are checked) and every `POST` must be `Content-Type: application/json`.

@@ -26,7 +26,8 @@ function log(event) {
 }
 log("start");
 log("argv " + process.argv.slice(2).join(" "));
-const SESSION_FILE = process.env.STUB_SESSION_FILE || null;
+const sessionArg = process.argv.indexOf("--session");
+let sessionFile = (sessionArg >= 0 ? process.argv[sessionArg + 1] : process.env.STUB_SESSION_FILE) || null;
 
 if (process.env.STUB_EXIT_DELAY_MS) {
   process.on("SIGTERM", () => {
@@ -97,8 +98,16 @@ function handle(cmd) {
       out({ type: "bash_execution_update", id: cmd.id, delta: `stub:${cmd.command}\n` });
       respond(cmd, true, { output: `stub:${cmd.command}\n`, exitCode: 0, cancelled: false, truncated: false });
       break;
+    case "new_session":
+      sessionFile = `${process.env.STUB_SESSION_FILE}.new`;
+      respond(cmd, true, { cancelled: false });
+      break;
+    case "switch_session":
+      if (cmd.sessionPath) sessionFile = cmd.sessionPath;
+      respond(cmd, true, { cancelled: !cmd.sessionPath });
+      break;
     case "get_state":
-      respond(cmd, true, { model: { id: "stub-model", name: "Stub Model", provider: "stub", input: ["text"] }, thinkingLevel: "low", sessionFile: SESSION_FILE, isStreaming: false });
+      respond(cmd, true, { model: { id: "stub-model", name: "Stub Model", provider: "stub", input: ["text"] }, thinkingLevel: "low", sessionFile, isStreaming: false });
       break;
     case "get_available_models":
       respond(cmd, true, { models: [{ id: "stub-model", name: "Stub Model", provider: "stub", input: ["text"] }] });
