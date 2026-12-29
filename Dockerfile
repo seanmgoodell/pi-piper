@@ -57,7 +57,7 @@ RUN apk add --no-cache --virtual .user-tools shadow \
  && chown pi:pi /workspace
 
 WORKDIR /app
-COPY --chown=root:root package.json server.mjs backup.mjs index.html ./
+COPY --chown=root:root package.json server.mjs backup.mjs changes.mjs workspace-context.mjs context-extension.mjs plan.mjs index.html ./
 COPY --chown=root:root assets ./assets
 COPY --chown=root:root --chmod=0755 docker/entrypoint.sh /usr/local/bin/pi-piper-entrypoint
 

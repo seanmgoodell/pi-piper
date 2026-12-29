@@ -7,13 +7,14 @@
 // (pre-fix) can crash the whole server, so it runs LAST.
 import { spawn, spawnSync } from "node:child_process";
 import {
-  mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, existsSync, statSync, symlinkSync,
+  mkdtempSync, rmSync, writeFileSync, readFileSync, mkdirSync, existsSync, statSync, symlinkSync, realpathSync,
 } from "node:fs";
 import { tmpdir, networkInterfaces } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import http from "node:http";
 import net from "node:net";
 import { fileURLToPath } from "node:url";
+import { createContext, runInContext } from "node:vm";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = 47711;
@@ -85,10 +86,10 @@ function req(method, path, opts = {}) {
   });
 }
 
-function openSse(sid) {
+function openSse(sid, port = PORT) {
   return new Promise((resolve_, reject) => {
     const events = [];
-    const r = http.request({ host: "127.0.0.1", port: PORT, path: `/api/events?sid=${sid}` }, (res) => {
+    const r = http.request({ host: "127.0.0.1", port, path: `/api/events?sid=${sid}` }, (res) => {
       let buf = "";
       res.setEncoding("utf8");
       res.on("data", (c) => {
@@ -310,8 +311,11 @@ async function main() {
     const listed = () => { try { return JSON.parse(readFileSync(join(G.dir, "sessions.json"), "utf8")); } catch { return []; } };
     // sessionFile is learned asynchronously (get_state), so wait until both entries have it
     await sleepUntil(() => listed().length === 2 && listed().every((e) => e.sessionFile), 5000);
-    const pids = ((await G.get("/api/sessions")).json ?? []).map((x) => x.pid);
+    const before = (await G.get("/api/sessions")).json || [];
+    const pids = before.map((x) => x.pid);
     pids.forEach((pid) => childPids.add(pid));
+    const paused = await req("POST", "/api/command", { port: G.port, body: { sid: before[0].sid, command: { type: "__pause_for_input" } } });
+    check("dashboard: pending input is reported and persisted as waiting", paused.status === 200 && listed()[0]?.status === "waiting");
     const t0 = Date.now();
     G.proc.kill("SIGTERM");
     await sleepUntil(() => G.proc.exitCode !== null, 8000);
@@ -325,8 +329,37 @@ async function main() {
     const back = G2.up ? ((await G2.get("/api/sessions")).json ?? []) : [];
     back.forEach((x) => childPids.add(x.pid));
     const entriesG = stubLogEntries(stubLog);
-    check("shutdown: restart restores both sessions with --session <file>", back.length === 2 && back.every((x) => entriesG.some((e) => e.pid === x.pid && e.event === `argv --mode rpc --session ${stubSessionFile}`)), JSON.stringify(back.map((x) => x.pid)));
+    check("shutdown: restart restores both sessions with --session <file>", back.length === 2 && back.every((x) => entriesG.some((e) => e.pid === x.pid && e.event === `argv --mode rpc --session ${stubSessionFile} --extension ${join(ROOT, "context-extension.mjs")}`)), JSON.stringify(back.map((x) => x.pid)));
+    check("dashboard: graceful restart preserves IDs and only marks live work interrupted", saved[0]?.status === "interrupted" &&
+      back.length === 2 && back[0]?.sid === before[0]?.sid && back[0]?.status === "interrupted" && back[1]?.sid === before[1]?.sid && back[1]?.status === "idle", JSON.stringify(back));
+    const restoredStream = await openSse(before[0].sid, G2.port);
+    await sleepUntil(() => restoredStream.has("session_snapshot"), 2000);
+    const snapshot = restoredStream.events[0];
+    check("dashboard: restart does not replay interrupted commands or dialogs", snapshot?.type === "session_snapshot" &&
+      snapshot.session.status === "interrupted" && !snapshot.dialogs.length && snapshot.session.chatEpoch !== before[0].chatEpoch &&
+      !stubLogEntries(stubLog).some((e) => e.pid === back[0].pid && e.event === "pause for input"), JSON.stringify(snapshot));
+    restoredStream.close();
     await G2.stop();
+  }
+
+  // ---- migrate old session state without issuing colliding IDs ----
+  {
+    const stateDir = join(tmp, "legacy-session-state");
+    mkdirSync(stateDir);
+    const stableSid = "29e7cb1b-adb6-46bc-ad79-d82bd11a0826";
+    const path = join(stateDir, "sessions.json");
+    writeFileSync(path, JSON.stringify([
+      { cwd: tmp, name: "legacy" }, { cwd: tmp, name: "existing", sid: stableSid },
+      { cwd: tmp, name: "duplicate", sid: stableSid }, { cwd: tmp, name: "invalid", sid: "not-a-uuid" },
+      { cwd: tmp, name: "unclean restart", status: "running" },
+    ]));
+    const migration = await startExtra(PORT + 12, { PI_GUI_STATE_DIR: stateDir });
+    try {
+      const migrated = JSON.parse(readFileSync(path, "utf8"));
+      check("dashboard: legacy state gets stable distinct IDs and interrupted status; invalid IDs are not loaded", migrated.length === 3 &&
+        new Set(migrated.map((s) => s.sid)).size === 3 && migrated[0]?.name === "legacy" && migrated[1]?.sid === stableSid &&
+        migrated[2]?.status === "interrupted", JSON.stringify(migrated));
+    } finally { await migration.stop(); }
   }
 
   // ---- second instance on a busy port: clear error, exit 1, no pi spawned ----
@@ -341,7 +374,7 @@ async function main() {
   {
     const dir = join(tmp, "moved");
     mkdirSync(dir);
-    for (const file of ["server.mjs", "backup.mjs"]) writeFileSync(join(dir, file), readFileSync(join(ROOT, file))); // no index.html
+    for (const file of ["server.mjs", "backup.mjs", "changes.mjs", "workspace-context.mjs", "context-extension.mjs", "plan.mjs"]) writeFileSync(join(dir, file), readFileSync(join(ROOT, file))); // no index.html
     const port2 = PORT + 1;
     const s2 = spawn("node", [join(dir, "server.mjs")], { env: { ...serverEnv(), PI_GUI_PORT: String(port2), PI_GUI_STATE_DIR: join(tmp, "state2") }, stdio: "ignore" });
     const get2 = () => new Promise((res_) => {
@@ -383,6 +416,16 @@ async function main() {
   check("initial session spawned with stub pi running", s0.running === true);
   check("session ids are UUIDs (unguessable)", /^[0-9a-f-]{36}$/.test(s0.sid), s0.sid);
 
+  // ---- restricted mode requests fail before creating or restarting a child ----
+  const permissionsBefore = (await req("GET", "/api/sessions")).json;
+  const unsupported = await Promise.all(["plan", "ask", null].map((permissionMode) =>
+    req("POST", "/api/sessions", { body: { cwd: tmp, permissionMode } })));
+  const deniedRestart = await req("POST", "/api/restart", { body: { sid: s0.sid, permissionMode: "plan" } });
+  const permissionsAfter = (await req("GET", "/api/sessions")).json;
+  check("permissions: unsupported modes do not create or restart a trusted Pi process", unsupported.every((r) =>
+    r.status === 400 && /unavailable/.test(r.json?.error || "")) && deniedRestart.status === 400 &&
+    JSON.stringify(permissionsBefore) === JSON.stringify(permissionsAfter) && permissionsAfter.every((s) => s.permissionMode === "trusted"));
+
   // ---- SSE + command flow ----
   const sse0 = await openSse(s0.sid);
   const pr = await req("POST", "/api/command", { body: { sid: s0.sid, command: { type: "prompt", message: "hello" }, timeoutMs: 10000 } });
@@ -396,6 +439,31 @@ async function main() {
   check("bash SSE: streamed output is tagged with the browser command id", bashUpdate?.id === "b1" && bashUpdate?.delta === "stub:echo hi\n", JSON.stringify(bashUpdate));
   const gm = await req("POST", "/api/command", { body: { sid: s0.sid, command: { type: "get_messages" }, timeoutMs: 5000 } });
   check("get_messages succeeds", gm.json?.success === true, JSON.stringify(gm.json));
+  const lastMessage = sse0.events.filter((e) => e.type === "message_end").at(-1);
+  check("reconnect: transcript response identifies the child and latest history event", gm.json?.chatEpoch && gm.json.chatEpoch === lastMessage?.chatEpoch &&
+    gm.json.chatSeq === lastMessage?.chatSeq && sse0.events.some((e) => e.type === "session_status" && e.session.status === "running") &&
+    sse0.events.some((e) => e.type === "session_status" && e.session.status === "idle"));
+
+  const rpc0 = (command) => req("POST", "/api/command", { body: { sid: s0.sid, command } });
+  const pending = await rpc0({ type: "__pause_for_input" });
+  const dialogId = pending.json?.data?.id;
+  const reconnected = await openSse(s0.sid);
+  try {
+    await sleepUntil(() => reconnected.has("session_snapshot"), 2000);
+    const first = reconnected.events[0];
+    check("reconnect: first SSE snapshot includes the live approval exactly once", first?.type === "session_snapshot" &&
+      first.session.status === "waiting" && first.dialogs.length === 1 && first.dialogs[0]?.id === dialogId, JSON.stringify(first));
+    const answer = await rpc0({ type: "extension_ui_response", id: dialogId, confirmed: true });
+    const repeat = await rpc0({ type: "extension_ui_response", id: dialogId, confirmed: true });
+    await sleepUntil(() => reconnected.events.some((e) => e.type === "session_status" && e.session.status === "idle"), 2000);
+    check("reconnect: answer closes the dialog across clients and stale answers are rejected", answer.status === 200 && repeat.status === 502 &&
+      reconnected.events.some((e) => e.type === "session_dialog_closed" && e.id === dialogId && e.reason === "answered") &&
+      reconnected.events.some((e) => e.type === "session_status" && e.session.status === "idle"));
+    const timed = await rpc0({ type: "__pause_for_input", timeout: 100 });
+    await sleepUntil(() => reconnected.events.some((e) => e.type === "session_dialog_closed" && e.id === timed.json?.data?.id), 2000);
+    check("reconnect: timed-out dialogs close without a browser response", reconnected.events.some((e) =>
+      e.type === "session_dialog_closed" && e.id === timed.json?.data?.id && e.reason === "timed out"));
+  } finally { reconnected.close(); }
   const sm = await req("POST", "/api/command", { body: { sid: s0.sid, command: { type: "set_model", provider: "stub", modelId: "stub-model" }, timeoutMs: 5000 } });
   check("set_model with modelId accepted", sm.json?.success === true, JSON.stringify(sm.json));
   const smBad = await req("POST", "/api/command", { body: { sid: s0.sid, command: { type: "set_model", provider: "stub", model: "stub-model" }, timeoutMs: 5000 } });
@@ -413,7 +481,7 @@ async function main() {
   const pr2 = await req("POST", "/api/command", { body: { sid: s0.sid, command: { type: "get_state" }, timeoutMs: 5000 } });
   check("restart: commands still work afterwards", pr2.status === 200 && pr2.json?.success === true, JSON.stringify(pr2.json));
   const entriesR = stubLogEntries(stubLog);
-  check("restart: resumed with --session <file> (continuity)", entriesR.some((e) => e.pid === rr.json?.pid && e.event === `argv --mode rpc --session ${stubSessionFile}`), JSON.stringify(entriesR.filter((e) => e.pid === rr.json?.pid).map((e) => e.event)));
+  check("restart: resumed with --session <file> (continuity)", entriesR.some((e) => e.pid === rr.json?.pid && e.event === `argv --mode rpc --session ${stubSessionFile} --extension ${join(ROOT, "context-extension.mjs")}`), JSON.stringify(entriesR.filter((e) => e.pid === rr.json?.pid).map((e) => e.event)));
   sse0.close();
 
   const storedPath = () => JSON.parse(readFileSync(join(tmp, "sessions.json"), "utf8"))[0]?.sessionFile;
@@ -493,6 +561,95 @@ async function main() {
   check("download: directory → 400 JSON", dlDir.status === 400 && !!dlDir.json?.error, `status=${dlDir.status}`);
   const preview = await req("GET", `/api/file?path=${encodeURIComponent(bigPath)}`);
   check("file: peek preview still capped at 800 lines", preview.json?.truncated === true && preview.json.content.length < bigHtml.length, JSON.stringify(preview.json?.truncated));
+
+  // ---- read-only working-tree review ----
+  const repo = join(tmp, "changes-repo");
+  const reviewScope = join(repo, "project");
+  mkdirSync(reviewScope, { recursive: true });
+  const git = (...args) => {
+    const result = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
+    if (result.status !== 0) throw new Error(`Git fixture: ${result.stderr || result.error}`);
+  };
+  git("init", "-q");
+  git("config", "core.autocrlf", "false");
+  git("config", "commit.gpgsign", "false");
+  git("config", "core.hooksPath", join(tmp, "no-fixture-hooks"));
+  const changedPath = "project/-literal [file].txt";
+  writeFileSync(join(repo, changedPath), "base\n");
+  writeFileSync(join(repo, "sibling.txt"), "original\n");
+  writeFileSync(join(reviewScope, "long.txt"), "short\n");
+  writeFileSync(join(repo, ".gitignore"), "ignored.txt\n");
+  git("add", ".");
+  git("-c", "user.name=Test", "-c", "user.email=test@example.test", "commit", "-qm", "baseline");
+  writeFileSync(join(repo, changedPath), "staged\n");
+  git("--literal-pathspecs", "add", "--", changedPath);
+  writeFileSync(join(repo, changedPath), "in working tree\n");
+  writeFileSync(join(repo, "sibling.txt"), "not in the opened workspace\n");
+  writeFileSync(join(reviewScope, "new # draft.txt"), "new <file>\n");
+  writeFileSync(join(reviewScope, "binary.dat"), Buffer.from([0, 1, 250]));
+  writeFileSync(join(reviewScope, "ignored.txt"), "ignored\n");
+  writeFileSync(join(reviewScope, "long.txt"), "over the diff limit\n".repeat(25000));
+  symlinkSync(join(repo, "sibling.txt"), join(reviewScope, "linked.txt"));
+  const indexBefore = readFileSync(join(repo, ".git", "index"));
+  const review = await req("POST", "/api/sessions", { body: { cwd: reviewScope } });
+  const reviewSid = review.json?.sid;
+  if (review.json?.pid) childPids.add(review.json.pid);
+  try {
+    const list = await req("GET", `/api/changes?sid=${reviewSid}`);
+    const { staged = [], unstaged = [], untracked = [] } = list.json || {};
+    check("changes: classifies staged, unstaged and untracked files within the session folder", list.status === 200 &&
+      list.json.root === realpathSync(repo) && staged.some((f) => f.path === changedPath && f.status === "M") &&
+      unstaged.some((f) => f.path === changedPath && f.status === "M") && untracked.some((f) => f.path === "project/new # draft.txt") &&
+      [...staged, ...unstaged, ...untracked].every((f) => f.path.startsWith("project/") && !f.path.endsWith("ignored.txt")), list.text);
+    const diff = (area, path) => req("GET", "/api/changes/diff?" + new URLSearchParams({ sid: reviewSid, area, path }));
+    const a = await diff("staged", changedPath), b = await diff("unstaged", changedPath);
+    check("changes: per-file staged and unstaged patches use separate bases and literal paths", a.status === 200 && b.status === 200 &&
+      a.json?.patch?.includes("-base\n+staged\n") && b.json?.patch?.includes("-staged\n+in working tree\n"), JSON.stringify([a.json, b.json]));
+    const text = await diff("untracked", "project/new # draft.txt");
+    check("changes: untracked text is returned as preview, not patch syntax", text.status === 200 && text.json?.patch === "new <file>\n" && !text.json.binary);
+    const binary = await diff("untracked", "project/binary.dat"), long = await diff("unstaged", "project/long.txt");
+    check("changes: binary and oversized changes return bounded summaries", binary.json?.binary && !binary.json.patch && long.json?.truncated && !long.json.patch);
+    const protectedPaths = await Promise.all([diff("unstaged", "sibling.txt"), diff("untracked", "project/ignored.txt"),
+      diff("untracked", "project/linked.txt"), diff("untracked", "project/../sibling.txt"), diff("staged", "project/new # draft.txt")]);
+    check("changes: rejects paths outside scope, ignored files, symlinks, traversal, and wrong area", String(protectedPaths.map((r) => r.status)) === "404,404,404,400,404", protectedPaths.map((r) => r.status));
+    check("changes: requests did not alter the index or working files", readFileSync(join(repo, ".git", "index")).equals(indexBefore) &&
+      readFileSync(join(repo, changedPath), "utf8") === "in working tree\n");
+    const missing = await req("GET", `/api/changes?sid=${s0.sid}`);
+    const foreignChanges = await req("GET", `/api/changes?sid=${reviewSid}`, { headers: { Origin: "https://foreign.example" } });
+    check("changes: non-Git workspace has a helpful 404; cross-origin requests are refused", missing.status === 404 &&
+      /Git working tree/.test(missing.json?.error || "") && foreignChanges.status === 403, JSON.stringify([missing.json, foreignChanges.json]));
+    const filePreview = (path, range = {}) => req("GET", "/api/context/file?" + new URLSearchParams({ sid: reviewSid, path, ...range }));
+    writeFileSync(join(reviewScope, "lines.txt"), "first\r\nβeta\r\nlast");
+    writeFileSync(join(reviewScope, "beyond-scan.txt"), "a".repeat(1024 * 1024) + "\nlast\n");
+    symlinkSync(repo, join(reviewScope, "outside-dir"), "dir");
+    const whole = await filePreview("new # draft.txt"), range = await filePreview("lines.txt", { start: 2, end: 3 });
+    check("context: exact workspace text and inclusive ranges preserve CRLF and UTF-8", whole.json?.text === "new <file>\n" &&
+      whole.headers["cache-control"] === "no-store" && range.json?.start === 2 && range.json?.end === 3 &&
+      range.json?.text === "βeta\r\nlast" && range.json?.size === Buffer.byteLength(range.json.text));
+    const bounds = await Promise.all([filePreview("long.txt"), filePreview("long.txt", { start: 1, end: 2 }),
+      filePreview("beyond-scan.txt", { start: 2, end: 2 }), filePreview("lines.txt", { start: 4, end: 4 }),
+      filePreview("lines.txt", { start: 1 }), filePreview("binary.dat")]);
+    check("context: refuses binary, partial/out-of-bounds ranges, and reads beyond caps", String(bounds.map((r) => r.status)) === "413,200,413,416,400,415",
+      bounds.map((r) => r.status));
+    const scoped = await Promise.all([filePreview("../sibling.txt"), filePreview(join(repo, "sibling.txt")),
+      filePreview("outside-dir/sibling.txt"), filePreview("linked.txt"), filePreview(".git/config"),
+      req("GET", `/api/context/file?sid=${reviewSid}&path=x&path=lines.txt`),
+      req("GET", `/api/context/file?sid=${reviewSid}&path=lines.txt`, { headers: { Origin: "https://foreign.example" } })]);
+    check("context: rejects traversal, absolute paths, symlinks, Git metadata, duplicate parameters, and cross-origin requests",
+      String(scoped.map((r) => r.status)) === "400,400,404,404,400,400,403", scoped.map((r) => r.status));
+    const configDir = join(tmp, "agent");
+    mkdirSync(configDir);
+    mkdirSync(join(reviewScope, ".pi"));
+    writeFileSync(join(configDir, "mcp.json"), JSON.stringify({ mcpServers: { test: { command: "fixture-secret-command" } } }));
+    writeFileSync(join(reviewScope, ".pi", "mcp.json"), JSON.stringify({ mcpServers: { test: { enabled: false, headers: { Authorization: "fixture-secret-token" } } } }));
+    let meta;
+    try { meta = await req("GET", `/api/context?sid=${reviewSid}`); }
+    finally { rmSync(configDir, { recursive: true }); }
+    check("context: projects metadata only and separates Pi tool selection from file config", meta.status === 200 &&
+      meta.json.model?.id === "stub-model" && meta.json.skills?.[0]?.scope === "project" && meta.json.instructions?.[0]?.path === "AGENTS.md" &&
+      meta.json.mcp?.length === 2 && meta.json.mcp[0].scope === "user" && meta.json.mcp[0].enabled && meta.json.mcp[1].scope === "project" && !meta.json.mcp[1].enabled &&
+      String(meta.json.mcpTools) === "mcp__test__lookup" && String(meta.json.mcpActive) === "mcp__test__lookup" && !meta.text.includes("fixture-secret"), meta.text);
+  } finally { if (reviewSid) await req("POST", "/api/close", { body: { sid: reviewSid } }); }
 
   // ---- providers: API key & custom server configuration (never leaks secrets) ----
   const p0 = await req("GET", "/api/providers");
@@ -608,6 +765,115 @@ async function main() {
   }).filter(Boolean);
   check("index.html: every inline <script> passes node --check", scripts.length >= 2 && !bad.length, bad.join("\n") || `found ${scripts.length}`);
 
+  // Exercise the actual UI request logic with delayed responses, without a browser dependency.
+  const panelSource = html.slice(html.indexOf("const WT_AREAS ="), html.indexOf("// ================= theme ================="));
+  const elements = new Map();
+  const $ = (id) => {
+    if (!elements.has(id)) elements.set(id, { innerHTML: "", textContent: "", setAttribute() {}, querySelectorAll: () => [] });
+    return elements.get(id);
+  };
+  const requests = [];
+  const browser = createContext({
+    $, activeSid: "old", document: { addEventListener() {} },
+    esc: (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"),
+    fetch: () => new Promise((resolve) => requests.push((status, json) => resolve({ ok: status === 200, status, json: async () => json }))),
+  });
+  runInContext(panelSource, browser);
+  const oldList = runInContext("wt.open = true; wtLoadChanges()", browser);
+  const newList = runInContext("activeSid = 'new'; wtLoadChanges()", browser);
+  const finishOldList = requests.shift();
+  requests.shift()(200, { root: "/new", staged: [], unstaged: [], untracked: [{ path: "safe.txt", status: "??" }] });
+  await newList;
+  finishOldList(404, { error: "stale list error" });
+  await oldList;
+  check("changes UI: stale list errors do not replace the current session", $("wtRoot").textContent === "/new" &&
+    $("wtGroups").innerHTML.includes("safe.txt") && runInContext("wt.err === null", browser));
+  const oldDiff = runInContext("wtSelect({dataset:{area:'untracked'}}, {path:'old.txt'})", browser);
+  const newDiff = runInContext("wtSelect({dataset:{area:'untracked'}}, {path:'safe.txt'})", browser);
+  const finishOldDiff = requests.shift();
+  requests.shift()(200, { patch: "<em>plain text</em>", binary: false, truncated: false });
+  await newDiff;
+  finishOldDiff(404, { error: "stale diff error" });
+  await oldDiff;
+  check("changes UI: latest preview is escaped text and isn't overwritten by a late error", $("wtPreview").innerHTML.includes("&lt;em&gt;plain text&lt;/em&gt;") &&
+    !$("wtPreview").innerHTML.includes("<em>") && !$("wtPreview").innerHTML.includes("stale diff error"));
+
+  const transcript = [];
+  let resolveHistory;
+  const dashboardSession = { sid: "test", chatEpoch: "epoch", status: "running", piAlive: true,
+    pendingDialogs: [], bashLog: [], streamBuf: {}, isStreaming: false };
+  const noop = () => {};
+  const dashboard = createContext({
+    activeSid: "test", renderedSid: null, sessions: new Map([["test", dashboardSession]]),
+    active: () => dashboardSession, wt: { open: false }, $: () => ({ open: false }), input: { focus: noop },
+    ACTIVE_SESSION_KEY: "test", sessionStorage: { setItem: noop },
+    send: () => new Promise((resolve) => { resolveHistory = resolve; }),
+    renderAll: (messages) => { transcript.splice(0, transcript.length, ...messages.map((m) => m.content)); },
+    onEvent: (e) => { transcript.push(e.message.content); }, renderAttachments: noop,
+    hideRetryBar: noop, hideCtxPop: noop, hideQPop: noop, closeSlash: noop, renderTabs: noop,
+    updatePill: noop, renderBanner: noop, renderExtUi: noop, setActivity: noop, renderQueue: noop,
+    scrollToBottom: noop, refreshState: noop, refreshCtx: noop,
+  });
+  runInContext(html.slice(html.indexOf("async function switchTo(sid)"), html.indexOf("// ================= message rendering")), dashboard);
+  const rebuilding = runInContext('switchTo("test")', dashboard);
+  dashboardSession.loadingChat.events.push(
+    { chatEpoch: "epoch", chatSeq: 3, message: { content: "in history" } },
+    { chatEpoch: "epoch", chatSeq: 4, message: { content: "just arrived" } },
+    { chatEpoch: "prior child", chatSeq: 50, message: { content: "stale child" } },
+  );
+  resolveHistory({ success: true, chatEpoch: "epoch", chatSeq: 3, data: { messages: [{ content: "in history" }] } });
+  await rebuilding;
+  check("reconnect UI: rebuilding history only replays newer records from the same child", String(transcript) === "in history,just arrived" &&
+    dashboardSession.historySeq === 3 && !dashboardSession.loadingChat, JSON.stringify(transcript));
+
+  const aSession = { sid: "a", name: "A", att: [], piAlive: true };
+  const bSession = { sid: "b", name: "B", att: [], piAlive: true };
+  const ctxSessions = new Map([["a", aSession], ["b", bSession]]);
+  const ctxEls = new Map();
+  const ctxEl = (id) => {
+    if (!ctxEls.has(id)) ctxEls.set(id, {
+      value: "", textContent: "", validity: {}, open: false, replaceChildren: noop, appendChild: noop,
+      addEventListener: noop, showModal() { this.open = true; }, close() { this.open = false; },
+    });
+    return ctxEls.get(id);
+  };
+  const previewReplies = [], sent = [];
+  let resolveSend;
+  const cx = createContext({
+    $: ctxEl, sessions: ctxSessions, activeSid: "a", active: () => ctxSessions.get(cx.activeSid),
+    document: { createElement: () => ({ appendChild: noop }) },
+    input: { value: "original", focus: noop }, autosize: noop, renderAttachments: noop,
+    closeSlash: noop, toast: noop, queueMode: "steer",
+    fetch: (url) => url.startsWith("/api/context/file?") ? new Promise((resolve) => previewReplies.push(resolve)) :
+      Promise.resolve({ ok: true, json: async () => ({}) }),
+    send: (cmd, _timeout, sid) => { sent.push({ cmd, sid }); return new Promise((resolve) => { resolveSend = resolve; }); },
+  });
+  runInContext(html.slice(html.indexOf("// ================= context panel"), html.indexOf("// ================= state / model")), cx);
+  runInContext(html.slice(html.indexOf("async function doSend(raw"), html.indexOf("// ================= attachments =================")), cx);
+  const previewResponse = (path, text) => ({ ok: true, json: async () => ({ path, start: 2, end: 2, size: Buffer.byteLength(text), text }) });
+  ctxEl("ctxBtn").onclick();
+  ctxEl("cfPath").value = "old.txt";
+  const obsolete = ctxEl("cfLoad").onclick();
+  runInContext('ctxClosePanel(); activeSid = "b";', cx);
+  ctxEl("ctxBtn").onclick();
+  ctxEl("cfPath").value = "new.txt";
+  const currentPreview = ctxEl("cfLoad").onclick();
+  const finishObsolete = previewReplies.shift();
+  previewReplies.shift()(previewResponse("new.txt", "<b>literal text</b>"));
+  await currentPreview;
+  finishObsolete(previewResponse("old.txt", "old content")); await obsolete;
+  check("context UI: preview stays literal and a stale session response cannot replace it or attach anything", ctxEl("cfText").textContent === "<b>literal text</b>" &&
+    !ctxEl("cfAttach").disabled && !aSession.att.length && !bSession.att.length && !sent.length);
+  ctxEl("cfAttach").onclick();
+  check("context UI: explicit attach adds the reviewed line to the originating session only", !aSession.att.length && bSession.att[0]?.name === "new.txt:2–2" &&
+    bSession.att[0]?.text === "<b>literal text</b>" && !sent.length && !ctxEl("ctxPanel").open);
+  const sending = runInContext('doSend("review this")', cx);
+  cx.activeSid = "a"; cx.input.value = "unrelated draft";
+  resolveSend({ success: false, error: "fixture" }); await sending;
+  check("context UI: a failed send after a tab switch restores only the originating session's draft and attachment", sent.length === 1 &&
+    sent[0].sid === "b" && sent[0].cmd.message.includes("<b>literal text</b>") && bSession.att.length === 1 && bSession.draft === "review this" &&
+    !aSession.att.length && cx.input.value === "unrelated draft");
+
   // ---- themes: every theme in the picker defines every colour the default does ----
   const varsOf = (sel) => {
     const i = html.indexOf(sel + " {");
@@ -642,6 +908,8 @@ async function main() {
 
   // ---- boot restore: kill the server, restart it, sessions come back ----
   const beforeBoot = (await req("GET", "/api/sessions")).json ?? [];
+  const interruptedSid = beforeBoot[0]?.sid;
+  const cutOff = await req("POST", "/api/command", { body: { sid: interruptedSid, command: { type: "__pause_for_input" } } });
   server.kill("SIGKILL");
   await sleepUntil(() => server.exitCode !== null, 5000);
   server = spawn("node", [join(ROOT, "server.mjs")], { env: serverEnv(), stdio: ["ignore", "pipe", "pipe"] });
@@ -651,8 +919,11 @@ async function main() {
   for (let i = 0; i < 75; i++) { const r = await req("GET", "/api/info"); if (r.status === 200) { restored = true; break; } await sleep(200); }
   const restoredList = restored ? ((await req("GET", "/api/sessions")).json ?? []) : [];
   check("boot: server restarts and restores sessions", restored && restoredList.length >= Math.min(beforeBoot.length, 5), `before=${beforeBoot.length} after=${restoredList.length}`);
+  const resumedInterrupted = restoredList.find((s) => s.sid === interruptedSid);
+  check("boot: killed server restores the same session ID, marked interrupted rather than running", cutOff.status === 200 &&
+    resumedInterrupted?.status === "interrupted" && resumedInterrupted.running, JSON.stringify(resumedInterrupted));
   const reopenedChangedSession = await sleepUntil(() => stubLogEntries(stubLog).some((e) =>
-    restoredList.some((s) => e.pid === s.pid) && e.event === `argv --mode rpc --session ${newSessionFile}`), 2000);
+    restoredList.some((s) => e.pid === s.pid) && e.event === `argv --mode rpc --session ${newSessionFile} --extension ${join(ROOT, "context-extension.mjs")}`), 2000);
   check("boot: restored sessions include the changed conversation", reopenedChangedSession, JSON.stringify(restoredList.map((s) => s.pid)));
 
   // ---- EPIPE survival (destructive: runs last) ----

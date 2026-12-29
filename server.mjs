@@ -5,13 +5,17 @@
 //
 //   GET  /api/info                   -> { sessions: [...] }
 //   GET  /api/sessions               -> [{sid, cwd, name, running, pid}]
-//   POST /api/sessions  {cwd?, name?} -> create a new session
+//   POST /api/sessions  {cwd?, name?, permissionMode?} -> create Trusted or opt-in chat-only Plan
 //   POST /api/close     {sid}         -> kill a session's pi and drop it
 //   POST /api/restart   {sid?, cwd?}  -> restart the pi child (optionally new cwd)
 //   GET  /api/events?sid=X           -> SSE stream of every record for that session
 //   POST /api/command {sid, command, timeoutMs?} -> forward a command, return its response
 //   GET  /api/dirs?path=...          -> directory listing (for the project picker)
 //   GET  /api/file?path=...          -> file preview (for the file peek panel)
+//   GET  /api/changes?sid=...        -> session working-tree status
+//   GET  /api/changes/diff?sid=...&area=...&path=... -> patch or untracked preview
+//   GET  /api/context?sid=...        -> workspace, model, skills, instructions and MCP metadata
+//   GET  /api/context/file?sid=...&path=...&start=...&end=... -> bounded text preview
 //   GET  /api/download?path=...      -> raw file transfer (Export HTML; no preview caps)
 //   POST /api/backup/export {includeAuth?} -> download Pi setup JSON
 //   POST /api/backup/restore?includeAuth=1 -> merge uploaded Pi setup JSON
@@ -50,6 +54,10 @@ import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { BackupError, MAX_BACKUP_BYTES, makeBackup, restoreBackup } from "./backup.mjs";
+import { ChangesError, changeDiff, listChanges } from "./changes.mjs";
+import { ContextError, configuredMcp, workspacePreview } from "./workspace-context.mjs";
+import { CONTEXT_STATUS } from "./context-extension.mjs";
+import { checkPlanPi, planCommand, PlanError, planLaunch, readPlanConfig } from "./plan.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PI_GUI_PORT || 4747);
@@ -60,6 +68,12 @@ const SSE_KEEPALIVE_MS = (() => {
 const HOST = (process.env.PI_GUI_HOST || "").trim() || "127.0.0.1";
 const DEFAULT_CWD = process.env.PI_GUI_CWD || process.cwd();
 const PI_BIN = process.env.PI_BIN || "pi";
+const PLAN_CONFIG = (() => {
+  try { return readPlanConfig(); }
+  catch (err) { console.warn(`pi-piper: ${err.message}`); return null; }
+})();
+const PLAN_ENABLED = !!PLAN_CONFIG && checkPlanPi(PI_BIN);
+if (PLAN_CONFIG && !PLAN_ENABLED) console.warn("pi-piper: Plan unavailable: Pi 1.10.0 could not be verified");
 const MAX_SESSIONS = (() => {
   const n = Number(process.env.PI_GUI_MAX_SESSIONS ?? 5);
   return Number.isInteger(n) && n >= 1 && n <= 50 ? n : 5;
@@ -194,7 +208,7 @@ async function fetchRemoteModels(baseUrl, apiKey) {
   return { ok: false, error: r1.error || "no models returned from endpoint" };
 }
 async function restartAllSessions() {
-  await Promise.all([...sessions.values()].map((s) => restartPi(s)));
+  await Promise.all([...sessions.values()].filter((s) => s.permissionMode === "trusted").map((s) => restartPi(s)));
 }
 function runPiSubcommand(args, timeoutMs = 120000) {
   return new Promise((res) => {
@@ -222,13 +236,30 @@ function loadRecent() {
 function saveRecent(dir) {
   writeJsonAtomic(RECENT_FILE, [dir, ...loadRecent().filter((p) => p !== dir)].slice(0, 8));
 }
+const UUID_RE = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+const inProgress = (status) => status === "running" || status === "waiting";
 function loadSavedSessions() {
-  return readJsonArray(SESSIONS_FILE, "sessions.json").filter((e) => e && typeof e.cwd === "string");
+  const seen = new Set();
+  const saved = readJsonArray(SESSIONS_FILE, "sessions.json").filter((e) => {
+    if (!e || typeof e.cwd !== "string") return false;
+    if (Object.hasOwn(e, "permissionMode") && !["trusted", "plan"].includes(e.permissionMode)) {
+      console.warn("pi-piper: not restoring a session with an unknown permission mode"); return false;
+    }
+    const bad = dirError(e.cwd);
+    if (bad) { console.warn(`pi-piper: not restoring a session: ${bad}`); return false; }
+    if (!Object.hasOwn(e, "sid")) return true; // legacy state only
+    if (typeof e.sid !== "string" || !UUID_RE.test(e.sid) || seen.has(e.sid.toLowerCase())) {
+      console.warn("pi-piper: not restoring a session with an invalid or duplicate sid");
+      return false;
+    }
+    seen.add(e.sid.toLowerCase());
+    return true;
+  });
+  return saved.slice(0, MAX_SESSIONS).map((e) => ({ ...e, sid: e.sid ?? makeSid(seen) }));
 }
 function saveSessions() {
   writeJsonAtomic(SESSIONS_FILE, [...sessions.values()]
-    .map((s) => ({ cwd: s.cwd, name: s.name, sessionFile: s.sessionFile || null }))
-    .slice(0, MAX_SESSIONS));
+    .map(({ sid, cwd, name, sessionFile, status, permissionMode }) => ({ sid, cwd, name, sessionFile, status, permissionMode })));
 }
 function expand(p) {
   if (p === "~") return homedir();
@@ -243,7 +274,12 @@ function dirError(p) {
   catch { return "no such folder: " + p; }
 }
 // unguessable: a session id is part of what a request needs to drive pi
-const makeSid = () => randomUUID();
+function makeSid(used) {
+  let sid;
+  do { sid = randomUUID(); } while (used.has(sid));
+  used.add(sid);
+  return sid;
+}
 
 function notify(title, msg) {
   if (!NOTIFY) return;
@@ -261,61 +297,142 @@ function notify(title, msg) {
 
 // ---------------- session lifecycle ----------------
 
-function createSession(cwd, name, sessionFile) {
+function createSession(cwd, name, sessionFile, sid, status = "idle", permissionMode = "trusted") {
   if (sessions.size >= MAX_SESSIONS) return null;
   const sess = {
-    sid: makeSid(),
+    sid: sid ?? makeSid(new Set([...sessions.keys()].map((id) => id.toLowerCase()))),
     cwd: cwd ? expand(cwd) : DEFAULT_CWD,
     name: name || null,
-    sessionFile: sessionFile || null,
+    sessionFile: permissionMode === "trusted" ? sessionFile || null : null,
+    status, permissionMode,
     pi: null, piAlive: false, piExitCode: null,
     pending: new Map(),
+    turnActive: false,
+    chatEpoch: null, chatSeq: 0,
+    dialogs: new Map(),
+    dialogBytes: 0,
     clients: new Set(),
     createdAt: Date.now(),
   };
   sessions.set(sess.sid, sess);
-  saveSessions();
-  if (cwd) saveRecent(sess.cwd);
-  startPi(sess);
   return sess;
+}
+
+function setStatus(sess, status) {
+  if (sess.status === status) return;
+  sess.status = status;
+  saveSessions();
+  broadcast(sess, { type: "session_status", session: infoOf(sess) });
+}
+
+function updateStatus(sess) {
+  if (sess.dialogs.size) return setStatus(sess, "waiting");
+  if (sess.turnActive) return setStatus(sess, "running");
+  for (const p of sess.pending.values()) if (p.type === "bash") return setStatus(sess, "running");
+  if (inProgress(sess.status)) setStatus(sess, "idle");
+}
+
+const DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
+const MAX_DIALOGS = 32;
+const MAX_DIALOG_BYTES = 256 * 1024;
+function trackDialog(sess, pi, rec, bytes) {
+  if (typeof rec.id !== "string" || !rec.id || sess.dialogs.has(rec.id)) return false;
+  if (sess.dialogs.size >= MAX_DIALOGS || sess.dialogBytes + bytes > MAX_DIALOG_BYTES) {
+    // Don't leave Pi blocked on a dialog we can't offer to a browser.
+    try { pi.stdin.write(JSON.stringify({ type: "extension_ui_response", id: rec.id, cancelled: true }) + "\n"); } catch {}
+    return false;
+  }
+  const dialog = { rec, bytes, timer: null, inTurn: sess.turnActive };
+  sess.dialogs.set(rec.id, dialog);
+  sess.dialogBytes += bytes;
+  if (Number.isFinite(rec.timeout) && rec.timeout > 0) {
+    const delay = rec.timeout <= 0x7fffffff ? rec.timeout : 1; // match Node's timer range in Pi
+    dialog.timer = setTimeout(() => {
+      if (sess.pi === pi && sess.dialogs.get(rec.id) === dialog) removeDialog(sess, dialog, "timed out");
+    }, delay);
+  }
+  updateStatus(sess);
+  return true;
+}
+
+function removeDialog(sess, dialog, reason) {
+  clearTimeout(dialog.timer);
+  sess.dialogs.delete(dialog.rec.id);
+  sess.dialogBytes -= dialog.bytes;
+  broadcast(sess, { type: "session_dialog_closed", id: dialog.rec.id, reason });
+  updateStatus(sess);
+}
+
+function sessionSnapshot(sess) {
+  return { type: "session_snapshot", session: infoOf(sess), dialogs: [...sess.dialogs.values()].map(({ rec }) => rec) };
+}
+
+const CHAT_EVENTS = new Set(["message_start", "message_update", "message_end", "tool_execution_start", "tool_execution_update", "tool_execution_end"]);
+
+function endWork(sess, reason, status = inProgress(sess.status) ? "interrupted" : sess.status) {
+  sess.piAlive = false;
+  sess.turnActive = false;
+  for (const { timer } of sess.dialogs.values()) clearTimeout(timer);
+  sess.dialogs.clear();
+  sess.dialogBytes = 0;
+  for (const p of sess.pending.values()) p.reject(new Error(reason));
+  sess.pending.clear();
+  setStatus(sess, status);
 }
 
 function startPi(sess) {
   sess.piAlive = false;
   sess.piExitCode = null;
   sess.down = null;
+  sess.chatEpoch = randomUUID();
+  sess.chatSeq = 0;
   const args = ["--mode", "rpc"];
-  if (sess.sessionFile) args.push("--session", sess.sessionFile); // resume the conversation
-  const pi = spawn(PI_BIN, args, {
-    cwd: sess.cwd,
-    env: { ...process.env, NO_COLOR: "1", TERM: "dumb" },
-    stdio: ["pipe", "pipe", "inherit"],
-  });
-  sess.pi = pi;
-
-  pi.on("error", (e) => {
-    if (sess.pi !== pi) return; // superseded by a restart
-    sess.piAlive = false;
+  if (sess.sessionFile) args.push("--session", sess.sessionFile); // Trusted conversation resume
+  args.push("--extension", join(__dirname, "context-extension.mjs"));
+  sess.contextMeta = null;
+  const spawnFailed = (e) => {
     const hint = e.code === "ENOENT" ? ` ("${PI_BIN}" not found: install pi or set PI_BIN)` : "";
     console.error(`pi-piper: pi failed to start in ${sess.cwd}: ${e.message}${hint}`);
-    failPending(sess, `pi failed to start: ${e.message}${hint}`); // "exit" may never follow a spawn error
+    endWork(sess, `pi failed to start: ${e.message}${hint}`, "failed");
     sess.down = { type: "pi_spawn_error", error: e.message + hint };
     broadcast(sess, sess.down);
+  };
+  let pi, plan;
+  try {
+    if (sess.permissionMode === "plan") plan = planLaunch(PLAN_ENABLED ? PLAN_CONFIG : null, PI_BIN, STATE_DIR, sess.sid);
+    pi = spawn(PI_BIN, plan?.args ?? args, {
+      cwd: plan?.cwd ?? sess.cwd,
+      env: plan?.env ?? { ...process.env, NO_COLOR: "1", TERM: "dumb" },
+      stdio: ["pipe", "pipe", "inherit"],
+    });
+  } catch (e) { plan?.cleanup(); spawnFailed(e); return; }
+  if (plan) {
+    const cleanup = () => { try { plan.cleanup(); } catch {} };
+    pi.once("exit", cleanup);
+    pi.once("error", cleanup);
+  }
+  sess.pi = pi;
+  const isCurrent = () => sess.pi === pi && sess.piAlive;
+
+  pi.on("spawn", () => {
+    if (!isCurrent()) return;
+    if (sess.status === "failed") setStatus(sess, "idle");
+    if (sess.clients.size) broadcast(sess, sessionSnapshot(sess));
   });
+  pi.on("error", (e) => { if (isCurrent()) spawnFailed(e); });
   pi.on("exit", (code, sig) => {
-    if (sess.pi !== pi) return; // superseded by a restart — ignore the old child's exit
-    sess.piAlive = false;
+    if (!isCurrent()) return;
     sess.piExitCode = code;
-    failPending(sess, `pi exited (code ${code})`);
+    endWork(sess, `pi exited (code ${code})`, inProgress(sess.status) || sess.status === "interrupted" ? "interrupted" : "failed");
     sess.down = { type: "pi_exited", code, signal: sig };
     broadcast(sess, sess.down);
-    if (sessions.has(sess.sid)) notify("pi-piper", `pi exited in ${sess.name || base(sess.cwd)}${code != null ? ` (code ${code})` : ""}`);
+    notify("pi-piper", `pi exited in ${sess.name || base(sess.cwd)}${code != null ? ` (code ${code})` : ""}`);
   });
 
   pi.stdout.setEncoding("utf8");
   let buf = "";
   pi.stdout.on("data", (chunk) => {
-    if (sess.pi !== pi) return; // stale output from a superseded child
+    if (!isCurrent()) return; // stale output from a stopped or superseded child
     buf += chunk;
     let i;
     while ((i = buf.indexOf("\n")) >= 0) {
@@ -326,19 +443,34 @@ function startPi(sess) {
       try { rec = JSON.parse(line); }
       catch { broadcast(sess, { type: "parse_error", line: line.slice(0, 500) }); continue; }
 
+      if (!rec || typeof rec !== "object" || typeof rec.type !== "string") continue;
+      if (rec.type === "extension_ui_request" && rec.method === "setStatus" && rec.statusKey === CONTEXT_STATUS) {
+        sess.contextMeta = parseContextStatus(rec.statusText);
+        continue;
+      }
       if (rec.type === "response") {
         const p = sess.pending.get(rec.id);
         if (!p) continue;
         sess.pending.delete(rec.id);
         if (p.type === "get_state" && rec.success && rec.data) {
-          const file = rec.data.sessionFile || null;
+          if (plan) rec.data.sessionFile = null; // keep the internal transcript location out of the browser
+          const file = typeof rec.data.sessionFile === "string" ? rec.data.sessionFile || null : null;
           if (file !== sess.sessionFile) {
             sess.sessionFile = file;
             saveSessions();
           }
         }
+        if (p.type === "bash") updateStatus(sess);
+        if (p.type === "get_messages" && rec.success) {
+          rec.chatEpoch = sess.chatEpoch;
+          rec.chatSeq = sess.chatSeq; // snapshot watermark for the browser's live events
+        }
         p.resolve(rec);
       } else {
+        if (CHAT_EVENTS.has(rec.type)) {
+          rec.chatEpoch = sess.chatEpoch;
+          rec.chatSeq = ++sess.chatSeq;
+        }
         if (rec.type === "bash_execution_update") {
           const clientId = sess.pending.get(rec.id)?.bashClientId;
           if (clientId !== undefined) rec.id = clientId;
@@ -347,9 +479,17 @@ function startPi(sess) {
           sess.name = rec.name || null;
           saveSessions();
         }
-        if (rec.type === "agent_settled") {
-          notify("pi-piper", `Turn complete — ${sess.name || base(sess.cwd)}`);
+        if (rec.type === "agent_start" || rec.type === "agent_settled") {
+          sess.turnActive = rec.type === "agent_start";
+          if (!sess.turnActive) {
+            for (const dialog of sess.dialogs.values()) if (dialog.inTurn) removeDialog(sess, dialog, "turn ended");
+            notify("pi-piper", `Turn complete — ${sess.name || base(sess.cwd)}`);
+          }
+          updateStatus(sess);
         }
+        if (rec.type === "extension_ui_request" && plan) continue;
+        if (rec.type === "extension_ui_request" && DIALOG_METHODS.has(rec.method) &&
+            !trackDialog(sess, pi, rec, Buffer.byteLength(line))) continue;
         broadcast(sess, rec);
       }
     }
@@ -366,7 +506,7 @@ function startPi(sess) {
 // documented orderly shutdown: close stdin so pi can dispose and exit, escalate if it lingers
 function stopChild(pi) {
   return new Promise((resolve) => {
-    if (!pi || pi.exitCode !== null || pi.signalCode !== null) return resolve();
+    if (!pi?.pid || pi.exitCode !== null || pi.signalCode !== null) return resolve();
     let done = false;
     const finish = () => { if (!done) { done = true; clearTimeout(t1); clearTimeout(t2); resolve(); } };
     pi.once("exit", finish);
@@ -379,29 +519,27 @@ function stopChild(pi) {
 async function closeSession(sess) {
   for (const res of sess.clients) { try { res.end(); } catch {} }
   sess.clients.clear();
-  failPending(sess, "session closed");
   sessions.delete(sess.sid);
+  const old = sess.pi;
+  sess.pi = null;
+  endWork(sess, "session closed");
   saveSessions();
-  await stopChild(sess.pi);
+  await (sess.restarting ?? stopChild(old));
 }
 
 // Stop the old child *before* starting the new one: both would otherwise have the same
 // --session file open for up to 2s. Concurrent restarts share one in-flight restart.
 function restartPi(sess) {
   if (sess.restarting) return sess.restarting;
+  if (shuttingDown || !sessions.has(sess.sid)) return;
   sess.restarting = (async () => {
     const old = sess.pi;
     sess.pi = null; // supersede first, so the old child's exit is not reported as a crash
-    sess.piAlive = false;
-    failPending(sess, "pi restarting"); // its replies will never arrive
+    endWork(sess, "pi restarting");
     await stopChild(old);
-    if (sessions.has(sess.sid)) startPi(sess); // resumes the same session file when known
+    if (!shuttingDown && sessions.has(sess.sid)) startPi(sess); // resumes the same session file when known
   })().finally(() => { sess.restarting = null; });
   return sess.restarting;
-}
-
-function failPending(sess, msg) {
-  for (const [id, p] of sess.pending) { sess.pending.delete(id); p.reject(new Error(msg)); }
 }
 
 function broadcast(sess, rec) {
@@ -412,6 +550,43 @@ function broadcast(sess, rec) {
 // ---------------- commands ----------------
 
 const SESSION_CHANGING_COMMANDS = new Set(["new_session", "switch_session", "fork", "clone"]);
+
+function parseContextStatus(text) {
+  if (typeof text !== "string" || Buffer.byteLength(text) > 192 * 1024) return null;
+  let data;
+  try { data = JSON.parse(text); } catch { return null; }
+  if (!data || typeof data !== "object") return null;
+  const toolNames = (list) => Array.isArray(list) ? list.filter((name) =>
+    typeof name === "string" && /^mcp__[a-z0-9_]{1,59}$/i.test(name)).slice(0, 200) : null;
+  const mcpTools = toolNames(data.mcpTools);
+  const names = new Set(mcpTools);
+  return {
+    instructions: Array.isArray(data.instructions) ? data.instructions.slice(0, 64).flatMap((entry) =>
+      typeof entry?.path === "string" && entry.path.length <= 1024 ? [{ path: entry.path }] : []) : null,
+    mcpTools,
+    mcpActive: toolNames(data.mcpActive)?.filter((name) => names.has(name)) ?? null,
+  };
+}
+
+async function sessionContext(sess) {
+  const epoch = sess.chatEpoch;
+  const ask = (type) => sess.piAlive ? sendCommand(sess, { type }, 3000).catch(() => null) : null;
+  const plan = sess.permissionMode === "plan";
+  const [state, commands, mcp] = await Promise.all([ask("get_state"), ask("get_commands"), plan ? [] : configuredMcp(AGENT_DIR, sess.cwd)]);
+  const current = sess.piAlive && sess.chatEpoch === epoch;
+  const rawModel = current && state?.success ? state.data?.model : null;
+  const model = rawModel && typeof rawModel.id === "string" ? Object.fromEntries(
+    ["id", "name", "provider"].flatMap((key) => typeof rawModel[key] === "string" ? [[key, rawModel[key].slice(0, 256)]] : [])) : null;
+  const known = current && commands?.success ? commands.data?.commands : null;
+  const skills = Array.isArray(known) ? known.flatMap((cmd) => {
+    if (cmd?.source !== "skill" || typeof cmd.name !== "string" || !cmd.name.startsWith("skill:") || cmd.name.length > 256) return [];
+    const scope = cmd.sourceInfo?.scope;
+    return [{ name: cmd.name.slice(6), scope: ["user", "project", "temporary"].includes(scope) ? scope : null }];
+  }).slice(0, 200) : null;
+  const meta = plan ? { instructions: [], mcpTools: [], mcpActive: [] } : current ? sess.contextMeta : null;
+  return { cwd: sess.cwd, model, skills, mcp, instructions: meta?.instructions ?? null,
+    mcpTools: meta?.mcpTools ?? null, mcpActive: meta?.mcpActive ?? null };
+}
 
 async function forwardCommand(sess, cmd, timeout) {
   const child = sess.pi;
@@ -424,25 +599,41 @@ async function forwardCommand(sess, cmd, timeout) {
 }
 
 function sendCommand(sess, cmd, timeoutMs) {
-  if (!sess.piAlive || !sess.pi) return Promise.reject(new Error("pi is not running"));
+  if (sess.permissionMode === "plan") cmd = planCommand(cmd);
+  const pi = sess.pi;
+  if (!sess.piAlive || !pi) return Promise.reject(new Error("pi is not running"));
   if (cmd.type === "extension_ui_response") {
-    try { sess.pi.stdin.write(JSON.stringify(cmd) + "\n"); }
+    const dialog = sess.dialogs.get(cmd.id);
+    if (!dialog) return Promise.reject(new Error("dialog is no longer pending"));
+    try { pi.stdin.write(JSON.stringify(cmd) + "\n"); }
     catch (e) { return Promise.reject(e); }
+    removeDialog(sess, dialog, "answered");
     return Promise.resolve({ type: "response", success: true, command: "extension_ui_response" });
   }
   const id = "req-" + randomUUID();
+  const bash = cmd.type === "bash";
   return new Promise((res, rej) => {
     const t = setTimeout(() => {
-      if (sess.pending.delete(id)) rej(new Error(`timeout after ${timeoutMs}ms: ${cmd.type}`));
+      if (sess.pi !== pi || sess.pending.get(id) !== p) return;
+      // An HTTP timeout doesn't stop Bash. Keep tracking it until Pi replies or goes away.
+      if (!bash) sess.pending.delete(id);
+      rej(new Error(`timeout after ${timeoutMs}ms: ${cmd.type}`));
     }, timeoutMs);
-    sess.pending.set(id, {
+    const p = {
       type: cmd.type,
       // Keep the unique bridge ID for RPC matching, but use the caller's ID on SSE updates.
-      bashClientId: cmd.type === "bash" && typeof cmd.id === "string" ? cmd.id : undefined,
+      bashClientId: bash && typeof cmd.id === "string" ? cmd.id : undefined,
       resolve: (rec) => { clearTimeout(t); res(rec); },
       reject: (e) => { clearTimeout(t); rej(e); },
-    });
-    sess.pi.stdin.write(JSON.stringify({ ...cmd, id }) + "\n");
+    };
+    sess.pending.set(id, p);
+    if (bash) updateStatus(sess); // persist before handing work to Pi
+    try { pi.stdin.write(JSON.stringify({ ...cmd, id }) + "\n"); }
+    catch (e) {
+      sess.pending.delete(id);
+      if (bash) updateStatus(sess);
+      p.reject(e);
+    }
   });
 }
 
@@ -619,8 +810,10 @@ const PAGE_HEADERS = {
     "form-action 'none'", "frame-ancestors 'none'",
   ].join("; "),
 };
+const PERMISSION_MODES = PLAN_ENABLED ? ["trusted", "plan"] : ["trusted"];
 function infoOf(sess) {
-  return { sid: sess.sid, cwd: sess.cwd, name: sess.name, running: sess.piAlive, pid: sess.pi?.pid ?? null };
+  return { sid: sess.sid, cwd: sess.cwd, name: sess.name, running: sess.piAlive, pid: sess.pi?.pid ?? null,
+    status: sess.status, turnActive: sess.turnActive, chatEpoch: sess.chatEpoch, permissionMode: sess.permissionMode };
 }
 
 async function handle(req, res) {
@@ -631,6 +824,7 @@ async function handle(req, res) {
     return;
   }
   try {
+    if (shuttingDown) { sendJson(res, 503, { error: "server shutting down" }); return; }
     // inside the try: a request target such as "//[" makes new URL() throw, and an
     // exception escaping this async handler would crash the whole server (CWE-248)
     let u;
@@ -665,7 +859,7 @@ async function handle(req, res) {
 
     if (req.method === "GET" && (u.pathname === "/api/info" || u.pathname === "/api/sessions")) {
       sendJson(res, 200, u.pathname === "/api/info"
-        ? { sessions: [...sessions.values()].map(infoOf), maxSessions: MAX_SESSIONS, home: homedir(), version: VERSION, piVersion, inContainer: IN_CONTAINER, containerHost: CONTAINER_HOST }
+        ? { sessions: [...sessions.values()].map(infoOf), maxSessions: MAX_SESSIONS, home: homedir(), version: VERSION, piVersion, inContainer: IN_CONTAINER, containerHost: CONTAINER_HOST, permissionModes: PERMISSION_MODES }
         : [...sessions.values()].map(infoOf));
       return;
     }
@@ -819,10 +1013,19 @@ async function handle(req, res) {
     if (req.method === "POST" && u.pathname === "/api/sessions") {
       const t = await readJson(req);
       if (!t) { sendJson(res, 400, { error: "invalid JSON body" }); return; }
+      if (shuttingDown) { sendJson(res, 503, { error: "server shutting down" }); return; }
+      const mode = Object.hasOwn(t, "permissionMode") ? t.permissionMode : "trusted";
+      if (!PERMISSION_MODES.includes(mode)) { sendJson(res, 400, { error: "Requested permission mode is unavailable" }); return; }
+      if ((t.cwd != null && typeof t.cwd !== "string") || (t.name != null && typeof t.name !== "string")) {
+        sendJson(res, 400, { error: "cwd and name must be strings" }); return;
+      }
       const bad = dirError(t.cwd ? expand(t.cwd) : DEFAULT_CWD);
       if (bad) { sendJson(res, 400, { error: bad }); return; }
-      const sess = createSession(t.cwd || null, t.name || null);
+      const sess = createSession(t.cwd || null, t.name || null, null, undefined, "idle", mode);
       if (!sess) { sendJson(res, 409, { error: `session limit reached (${MAX_SESSIONS})` }); return; }
+      saveSessions();
+      if (t.cwd) saveRecent(sess.cwd);
+      startPi(sess);
       sendJson(res, 200, infoOf(sess));
       return;
     }
@@ -830,6 +1033,7 @@ async function handle(req, res) {
     if (req.method === "POST" && u.pathname === "/api/close") {
       const t = await readJson(req);
       if (!t) { sendJson(res, 400, { error: "invalid JSON body" }); return; }
+      if (shuttingDown) { sendJson(res, 503, { error: "server shutting down" }); return; }
       const sess = sessions.get(t.sid);
       if (!sess) { sendJson(res, 404, { error: "no such session" }); return; }
       await closeSession(sess);
@@ -840,15 +1044,23 @@ async function handle(req, res) {
     if (req.method === "POST" && u.pathname === "/api/restart") {
       const t = await readJson(req);
       if (!t) { sendJson(res, 400, { error: "invalid JSON body" }); return; }
+      if (shuttingDown) { sendJson(res, 503, { error: "server shutting down" }); return; }
+      if (t.cwd != null && typeof t.cwd !== "string") { sendJson(res, 400, { error: "cwd must be a string" }); return; }
       const sess = t.sid ? sessions.get(t.sid) : sessions.values().next().value;
       if (!sess) { sendJson(res, 404, { error: "no session" }); return; }
+      if (Object.hasOwn(t, "permissionMode") && t.permissionMode !== sess.permissionMode) {
+        sendJson(res, 400, { error: "Permission mode cannot be changed by restarting a session" }); return;
+      }
+      if (sess.permissionMode === "plan" && (!PLAN_ENABLED || t.cwd)) {
+        sendJson(res, 400, { error: "Plan configuration is unavailable or the Plan workspace was changed; open a new session instead" }); return;
+      }
       const bad = t.cwd ? dirError(expand(t.cwd)) : null;
       if (bad) { sendJson(res, 400, { error: bad }); return; }
       if (t.cwd) {
         sess.cwd = expand(t.cwd);
         sess.sessionFile = null; // different project → fresh conversation
         saveRecent(sess.cwd);
-        for (const r of sess.clients) { try { r.write("data: " + JSON.stringify({ type: "cwd_changed", cwd: sess.cwd }) + "\n\n"); } catch {} }
+        broadcast(sess, { type: "cwd_changed", cwd: sess.cwd });
       }
       saveSessions();
       await restartPi(sess);
@@ -867,6 +1079,7 @@ async function handle(req, res) {
 
       });
       res.write("retry: 2000\n\n");
+      res.write("data: " + JSON.stringify(sessionSnapshot(sess)) + "\n\n");
       // pi may have failed before this page connected (a spawn error comes right after
       // POST /api/sessions answers): replay it, or the tab looks alive but does nothing
       if (!sess.piAlive && sess.down) res.write("data: " + JSON.stringify(sess.down) + "\n\n");
@@ -883,12 +1096,49 @@ async function handle(req, res) {
       const t = await readJson(req);
       if (!t) { sendJson(res, 400, { error: "invalid JSON body" }); return; }
       const { sid, command, timeoutMs } = t;
-      if (!sid || !command || typeof command !== "object") { sendJson(res, 400, { error: "need { sid, command }" }); return; }
+      if (typeof sid !== "string" || !sid || !command || typeof command.type !== "string") {
+        sendJson(res, 400, { error: "need { sid, command }" }); return;
+      }
       const sess = sessions.get(sid);
       if (!sess) { sendJson(res, 404, { error: "no such session: " + sid }); return; }
-      const timeout = Number(timeoutMs) || 60000;
-      const rec = await forwardCommand(sess, command, timeout).catch((e) => ({ type: "response", success: false, error: e.message }));
+      const ms = Number(timeoutMs);
+      const timeout = ms > 0 && ms <= 0x7fffffff ? ms : 60000;
+      const rec = await forwardCommand(sess, command, timeout).catch((e) => {
+        if (e instanceof PlanError) throw e;
+        return { type: "response", success: false, error: e.message };
+      });
       sendJson(res, rec.success ? 200 : 502, rec);
+      return;
+    }
+
+    if (req.method === "GET" && (u.pathname === "/api/changes" || u.pathname === "/api/changes/diff")) {
+      // URLSearchParams otherwise silently replaces malformed UTF-8 with U+FFFD.
+      try { decodeURIComponent(u.search); } catch { throw new ChangesError(400, "Invalid query encoding"); }
+      const diff = u.pathname.endsWith("/diff");
+      const params = u.searchParams;
+      if (!params.get("sid") || params.getAll("sid").length !== 1 ||
+          (diff && ["area", "path"].some((key) => params.getAll(key).length !== 1)))
+        throw new ChangesError(400, diff ? "Expected sid, area and path" : "Expected sid");
+      const sess = sessions.get(params.get("sid"));
+      if (!sess) throw new ChangesError(404, "No such session");
+      const result = diff ? await changeDiff(sess.cwd, params.get("area"), params.get("path")) : await listChanges(sess.cwd);
+      sendJson(res, 200, result);
+      return;
+    }
+
+    if (req.method === "GET" && (u.pathname === "/api/context" || u.pathname === "/api/context/file")) {
+      try { decodeURIComponent(u.search); } catch { throw new ContextError(400, "Invalid query encoding"); }
+      const file = u.pathname.endsWith("/file");
+      const p = u.searchParams;
+      if (p.getAll("sid").length !== 1 || !p.get("sid") ||
+          (file && (p.getAll("path").length !== 1 || ["start", "end"].some((key) => p.getAll(key).length > 1)))) {
+        throw new ContextError(400, file ? "Expected sid, path, and at most one start and end" : "Expected sid");
+      }
+      const sess = sessions.get(p.get("sid"));
+      if (!sess) throw new ContextError(404, "No such session");
+      const result = file ? await workspacePreview(sess.cwd, p.get("path"), p.get("start"), p.get("end")) : await sessionContext(sess);
+      res.setHeader("Cache-Control", "no-store");
+      sendJson(res, 200, result);
       return;
     }
 
@@ -924,7 +1174,9 @@ async function handle(req, res) {
 
     sendJson(res, 404, { error: "not found" });
   } catch (e) {
-    if (e instanceof BackupError && !res.headersSent) { sendJson(res, e.status, { error: e.message }); return; }
+    if ((e instanceof BackupError || e instanceof ChangesError || e instanceof ContextError || e instanceof PlanError) && !res.headersSent) {
+      sendJson(res, e.status, { error: e.message }); return;
+    }
     console.error("HANDLER ERROR", e.stack);
     if (!res.headersSent) sendJson(res, e.code === "ENOENT" ? 400 : 500, { error: e.message });
     else res.destroy();
@@ -959,22 +1211,18 @@ server.listen(PORT, HOST, () => {
     console.warn(`pi-piper: WARNING: listening on ${HOST}, not just loopback. pi-piper has NO authentication, and anyone who can\n` +
       `  reach it gets a shell via bash mode and the agent's tools. Run it only behind a reverse proxy that authenticates.`);
   }
-  // restore previous sessions (or start one fresh)
-  // a project folder deleted or unmounted since the last run is dropped, not respawned
-  const saved = loadSavedSessions().filter((e) => {
-    const bad = dirError(e.cwd);
-    if (bad) console.warn(`pi-piper: not restoring a session: ${bad}`);
-    return !bad;
-  });
-  if (saved.length) {
-    for (const e of saved.slice(0, MAX_SESSIONS)) {
-      // resume only if the session file still exists; otherwise fresh in the same cwd
-      const sf = e.sessionFile && existsSync(e.sessionFile) ? e.sessionFile : null;
-      createSession(e.cwd, e.name || null, sf);
-    }
-  } else {
-    createSession(null, null);
+  const saved = loadSavedSessions();
+  for (const e of saved) {
+    // Resume only the conversation, not its work or pending dialogs.
+    const sf = typeof e.sessionFile === "string" && existsSync(e.sessionFile) ? e.sessionFile : null;
+    const status = inProgress(e.status) || e.status === "interrupted" ? "interrupted"
+      : e.status === "failed" ? "failed" : "idle";
+    createSession(e.cwd, typeof e.name === "string" ? e.name : null, sf, e.sid, status, e.permissionMode);
+    saveRecent(e.cwd);
   }
+  if (!sessions.size) createSession(null, null);
+  saveSessions(); // migrate all records before launching any children
+  for (const sess of sessions.values()) startPi(sess);
   const shown = HOST.includes(":") && !HOST.startsWith("[") ? `[${HOST}]` : HOST;
   const allowed = ALLOWED_HOSTS.length ? `, allowed hosts: ${ALLOWED_HOSTS.map((a) => a.name + (a.port ? ":" + a.port : "")).join(" ")}` : "";
   console.log(`pi-piper${VERSION ? " v" + VERSION : ""}: http://${shown}:${PORT}  (initial cwd: ${DEFAULT_CWD}, ${sessions.size} session${sessions.size === 1 ? "" : "s"}, restored ${Math.min(saved.length, MAX_SESSIONS)}, state: ${STATE_DIR}${allowed})`);
@@ -984,10 +1232,13 @@ async function killAll() {
   if (shuttingDown) return; // second Ctrl+C while children are still exiting
   shuttingDown = true;
   const all = [...sessions.values()];
-  for (const s of all) for (const res of s.clients) { try { res.end(); } catch {} }
   server.close();
+  for (const s of all) {
+    endWork(s, "server shutting down"); // persist interruption and ignore late child events
+    for (const res of s.clients) { try { res.end(); } catch {} }
+  }
   // same orderly stop as closing a tab: stdin EOF, SIGTERM at 300ms, SIGKILL at 2s
-  await Promise.all(all.map((s) => stopChild(s.pi)));
+  await Promise.all(all.map((s) => s.restarting ?? stopChild(s.pi)));
   process.exit(0);
 }
 process.on("SIGINT", killAll);
