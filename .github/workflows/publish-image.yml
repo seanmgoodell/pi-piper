@@ -10,6 +10,10 @@ on:
       - Dockerfile
       - server.mjs
       - backup.mjs
+      - changes.mjs
+      - workspace-context.mjs
+      - context-extension.mjs
+      - plan.mjs
       - index.html
       - package.json
       - docker/**

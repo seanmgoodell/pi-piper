@@ -39,6 +39,7 @@ if (process.env.STUB_EXIT_DELAY_MS) {
 }
 
 let closeMode = false;
+let pendingDialog = null;
 process.stdin.setEncoding("utf8");
 process.stdin.on("end", () => { log(closeMode ? "stdin-end-forced" : "stdin-end"); if (!closeMode) process.exit(0); });
 
@@ -83,6 +84,27 @@ function handle(cmd) {
       emitRun(cmd.message);
       respond(cmd, true, {});
       break;
+    case "__pause_for_input": {
+      log("pause for input");
+      out({ type: "agent_start" });
+      const id = `dialog-${cmd.id}`;
+      const request = { type: "extension_ui_request", method: "confirm", id, title: "Fixture approval", message: "Continue?" };
+      if (cmd.timeout > 0) {
+        request.timeout = cmd.timeout;
+        setTimeout(() => {
+          if (pendingDialog !== id) return;
+          pendingDialog = null;
+          out({ type: "agent_settled" });
+        }, cmd.timeout + 250); // keep the turn open long enough to observe bridge-side dialog expiry
+      }
+      pendingDialog = id;
+      out(request);
+      respond(cmd, true, { id });
+      break;
+    }
+    case "extension_ui_response":
+      if (cmd.id === pendingDialog) { pendingDialog = null; out({ type: "agent_settled" }); }
+      break;
     case "__close_stdin":
       respond(cmd, true, {});
       log("stdin-destroyed");
@@ -107,7 +129,7 @@ function handle(cmd) {
       respond(cmd, true, { cancelled: !cmd.sessionPath });
       break;
     case "get_state":
-      respond(cmd, true, { model: { id: "stub-model", name: "Stub Model", provider: "stub", input: ["text"] }, thinkingLevel: "low", sessionFile, isStreaming: false });
+      respond(cmd, true, { model: { id: "stub-model", name: "Stub Model", provider: "stub", input: ["text"] }, thinkingLevel: "low", sessionFile, isStreaming: !!pendingDialog });
       break;
     case "get_available_models":
       respond(cmd, true, { models: [{ id: "stub-model", name: "Stub Model", provider: "stub", input: ["text"] }] });
@@ -119,7 +141,11 @@ function handle(cmd) {
       respond(cmd, true, { contextUsage: { tokens: 1000, contextWindow: 128000, percent: 1 }, tokens: { input: 10, output: 5, cacheRead: 0, cacheWrite: 0 }, cost: { total: 0.001 }, totalMessages: 2, toolCalls: 0 });
       break;
     case "get_commands":
-      respond(cmd, true, { commands: [{ name: "help", description: "stub command", source: "pi" }] });
+      out({ type: "extension_ui_request", method: "setStatus", statusKey: "pi-piper:workspace-context:v1",
+        statusText: JSON.stringify({ instructions: [{ path: "AGENTS.md", content: "fixture-secret-instructions" }],
+          mcpTools: ["mcp__test__lookup", "not-an-mcp-tool"], mcpActive: ["mcp__test__lookup", "mcp__unknown__tool"] }) });
+      respond(cmd, true, { commands: [{ name: "help", description: "stub command", source: "pi" },
+        { name: "skill:example", description: "fixture-secret-skill", source: "skill", sourceInfo: { scope: "project" } }] });
       break;
     case "set_model":
       // same contract as the real pi: the key is modelId, and model objects use `provider`

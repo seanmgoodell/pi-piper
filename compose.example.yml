@@ -19,6 +19,11 @@ services:
       # PI_GUI_SSE_KEEPALIVE_MS: "25000"
       # Most sessions (pi processes) open at once, 1-50.
       # PI_GUI_MAX_SESSIONS: "5"
+      # Optional chat-only Plan. Use an HTTPS OpenAI-compatible endpoint reachable
+      # from this container, or an HTTP endpoint on loopback *inside* the container.
+      # PI_GUI_PLAN_BASE_URL: https://models.example.com/v1
+      # PI_GUI_PLAN_MODEL: model-id
+      # PI_GUI_PLAN_API_KEY: ${PI_GUI_PLAN_API_KEY}
       PI_GUI_NOTIFY: "0"
     volumes:
       # pi's auth, models and conversations (~/.pi/agent) and pi-piper's state

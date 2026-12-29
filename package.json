@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node server.mjs",
     "test": "node test/smoke.mjs",
-    "test:e2e": "node test/e2e-real.mjs"
+    "test:e2e": "node test/e2e-real.mjs",
+    "test:permissions": "node test/permissions-spike.mjs && node test/plan-real.mjs"
   }
 }

@@ -812,14 +812,134 @@ addEventListener("DOMContentLoaded", () => applyTheme(themeChoice));
     border-radius: 8px; font: 12px/1.45 "SF Mono", ui-monospace, monospace; color: var(--text-soft);
     white-space: pre-wrap; max-height: 180px; overflow-y: auto;
   }
+
+  /* Working tree panel (Phase 1, read-only): every colour comes from the theme vars above. */
+  #wtOverlay {
+    display: none; position: fixed; inset: 0; background: var(--scrim); z-index: 110;
+    align-items: flex-start; justify-content: center; padding-top: 7vh;
+  }
+  #wtOverlay.show { display: flex; }
+  #wtModal {
+    width: 860px; max-width: 94vw; height: min(760px, 84vh); background: var(--panel);
+    border: 1px solid var(--border); border-radius: 14px; display: flex; flex-direction: column;
+    box-shadow: 0 20px 60px var(--shadow-lg); overflow: hidden;
+  }
+  #wtModal .mhead { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--border-soft); }
+  #wtModal .mhead b { font-size: 14.5px; flex-shrink: 0; }
+  #wtRoot {
+    font: 12px "SF Mono", ui-monospace, monospace; color: var(--dim); min-width: 0;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  .wt-body { flex: 1; display: flex; min-height: 0; }
+  .wt-files {
+    width: 290px; flex-shrink: 0; border-right: 1px solid var(--border-soft);
+    overflow-y: auto; padding: 10px 8px 14px;
+  }
+  .wt-group { margin-bottom: 12px; }
+  .wt-ghead {
+    display: flex; align-items: center; gap: 8px; padding: 3px 8px 5px;
+    font-size: 11px; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--dim);
+  }
+  .wt-ghead .cnt {
+    font-weight: 500; letter-spacing: 0; background: var(--panel2); border: 1px solid var(--border);
+    border-radius: 999px; padding: 0 7px; font-size: 10.5px; color: var(--dim);
+  }
+  .wt-item {
+    display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
+    background: none; border: 1px solid transparent; border-radius: 7px; padding: 4px 8px;
+    font: 12px "SF Mono", ui-monospace, monospace; color: var(--text-soft); cursor: pointer;
+  }
+  .wt-item:hover { background: var(--panel2); }
+  .wt-item.on { background: var(--panel2); border-color: var(--accent-dim); color: var(--text); }
+  .wt-item:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+  .wt-st { flex-shrink: 0; width: 14px; text-align: center; font-weight: 700; color: var(--dim); }
+  .wt-st.add { color: var(--ok); } .wt-st.del { color: var(--err); }
+  .wt-path { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; }
+  .wt-preview { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .wt-phint { padding: 14px 16px; color: var(--dim); font-size: 13px; }
+  .wt-phead {
+    display: flex; align-items: center; gap: 10px; padding: 9px 14px;
+    border-bottom: 1px solid var(--border-soft); flex-shrink: 0;
+  }
+  .wt-phead .wt-path { flex: 1; font: 12px "SF Mono", ui-monospace, monospace; color: var(--text); }
+  .wt-note { padding: 8px 14px; font-size: 12.5px; color: var(--warn); flex-shrink: 0; }
+  .wt-patch {
+    flex: 1; margin: 0; padding: 12px 14px; overflow: auto; background: var(--code-bg);
+    font: 12px/1.55 "SF Mono", ui-monospace, monospace; color: var(--text-soft); white-space: pre;
+  }
+  @media (max-width: 720px) {
+    .wt-body { flex-direction: column; }
+    .wt-files { width: auto; max-height: 38%; border-right: none; border-bottom: 1px solid var(--border-soft); }
+  }
+  #sessionsPanel {
+    width: min(580px, 94vw); max-height: 82vh; border: 1px solid var(--border); border-radius: 14px;
+    background: var(--panel); color: var(--text); padding: 16px; overflow: auto;
+  }
+  #sessionsPanel::backdrop { background: var(--scrim); }
+  .sd-head { display: flex; align-items: center; gap: 10px; }
+  .sd-project { margin-top: 14px; font-size: 12px; color: var(--dim); overflow-wrap: anywhere; }
+  .sd-row { display: flex; width: 100%; justify-content: space-between; gap: 12px; margin-top: 4px; text-align: left; }
+  .sd-row span:first-child { overflow-wrap: anywhere; min-width: 0; }
+  .sd-status { color: var(--dim); flex-shrink: 0; }
+  .sd-status.waiting, .sd-status.interrupted, .sd-status.reconnecting { color: var(--warn); }
+  .sd-status.failed { color: var(--err); }
+  #ctxPanel {
+    width: min(640px, 94vw); max-height: 84vh; border: 1px solid var(--border); border-radius: 14px;
+    background: var(--panel); color: var(--text); padding: 16px; overflow: auto;
+  }
+  #ctxPanel::backdrop { background: var(--scrim); }
+  .cp-head { display: flex; align-items: center; gap: 10px; }
+  .cp-sub { font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .cp-sec { margin-top: 14px; }
+  .cp-sec h3 { margin: 0 0 6px; font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--dimmer); }
+  .cp-kv { font-size: 13px; color: var(--text-soft); overflow-wrap: anywhere; }
+  .cp-kv.cp-na { color: var(--dimmer); font-style: italic; }
+  .cp-list { margin: 0; padding-left: 18px; font-size: 13px; color: var(--text-soft); }
+  .cp-list li { overflow-wrap: anywhere; }
+  .cp-note { font-size: 11.5px; color: var(--dimmer); margin-top: 5px; }
+  .cp-file { margin-top: 16px; border-top: 1px solid var(--border-soft); padding-top: 12px; }
+  .cp-file h3 { margin: 0 0 8px; font-size: 11px; text-transform: uppercase; letter-spacing: .07em; color: var(--dimmer); }
+  .cp-frow { display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+  .cp-frow input {
+    background: var(--bg); border: 1px solid var(--border); color: var(--text);
+    border-radius: 7px; padding: 5px 8px; font-size: 12.5px;
+  }
+  #cfPath { flex: 1; min-width: 160px; }
+  #cfStart, #cfEnd { width: 74px; }
+  #cfMeta { font-size: 12px; color: var(--dim); margin: 8px 0 4px; overflow-wrap: anywhere; }
+  #cfText {
+    margin: 0; max-height: 240px; overflow: auto; padding: 8px 10px;
+    background: var(--code-bg); border: 1px solid var(--border-soft); border-radius: 8px;
+    font-size: 12px; color: var(--text-soft); white-space: pre; tab-size: 4;
+  }
+  .cp-foot { display: flex; align-items: center; gap: 10px; margin-top: 8px; flex-wrap: wrap; }
+  #interruptedNotice { padding: 8px 12px; color: var(--warn); background: var(--panel2); font-size: 12px; }
+
+  /* Plan (chat-only) session chrome */
+  .planpill { border-style: dashed; color: var(--warn); cursor: default; }
+  .tab .tplan {
+    font-size: 10px; letter-spacing: .04em; color: var(--warn); border: 1px solid var(--warn);
+    border-radius: 999px; padding: 0 6px; flex-shrink: 0; opacity: .85;
+  }
+  #planBadge[hidden], #planNotice[hidden], #model[hidden], #thinking[hidden] { display: none; }
+  #planNotice {
+    padding: 7px 16px; color: var(--warn); background: var(--panel2);
+    border-bottom: 1px solid var(--border-soft); font-size: 12px;
+  }
+  #modal .mrow { display: flex; align-items: center; gap: 10px; padding: 10px 14px 0; font-size: 12.5px; color: var(--dim); }
+  #modal .mrow select { flex: 1; min-width: 0; }
+  #modal .mrow .mhint { font-size: 11px; color: var(--dimmer); }
 </style>
 </head>
 <body>
 <header>
   <span class="logo">π</span>
   <button class="projpill" id="projBtn" title="New session in another folder">…</button>
+  <span class="projpill planpill" id="planBadge" hidden title="Plan session — chat only: no model tools, shell, slash commands, images, or extensions/MCP in this session">🗒 Plan · chat only</span>
   <span class="spacer"></span>
   <button class="btn" id="provBtn" title="Connect or manage AI providers">⚙ Providers</button>
+  <button class="btn" id="wtBtn" title="Working tree — staged, unstaged and untracked changes (read-only)">⎇ Changes</button>
+  <button class="btn" id="sessionsBtn" title="Browse open sessions by project">Sessions</button>
   <select id="model" title="Model"></select>
   <select id="thinking" title="Thinking level"></select>
   <select id="theme" title="Theme" aria-label="Theme">
@@ -837,10 +957,13 @@ addEventListener("DOMContentLoaded", () => applyTheme(themeChoice));
 
 <div id="tabs"></div>
 
+<div id="planNotice" role="note" hidden>🗒 Plan session — chat only. No model tools, shell (!), slash commands, images, or extensions/MCP run in this session. Attach workspace excerpts via 📎 or the Context panel. Other tabs and browser admin stay Trusted.</div>
+
 <div id="chatwrap">
   <div id="chat"></div>
   <button id="jump">↓ Latest</button>
   <div id="banner"><span id="bannerText"></span><button id="bannerBtn">Restart pi</button></div>
+  <div id="interruptedNotice" role="status" hidden>Previous work was interrupted. The conversation can be resumed; no command was replayed.</div>
 </div>
 
 <footer>
@@ -863,8 +986,8 @@ addEventListener("DOMContentLoaded", () => applyTheme(themeChoice));
       </div>
     </div>
     <div class="hintrow">
-      <span><span class="kbd">/</span> commands</span>
-      <span><span class="kbd">!</span> shell</span>
+      <span id="slashHint"><span class="kbd">/</span> commands</span>
+      <span id="shellHint"><span class="kbd">!</span> shell</span>
       <span><span class="kbd">esc</span> interrupt</span>
       <span><span class="kbd">📎</span> attach</span>
       <span class="right">
@@ -872,6 +995,7 @@ addEventListener("DOMContentLoaded", () => applyTheme(themeChoice));
         <span id="extstatus"></span>
         <span id="usage"></span>
         <span id="ctx" title="Context window usage — click for details"><span class="bar"><span class="fill" id="ctxfill"></span></span><span id="ctxtext">ctx —</span></span>
+        <button class="btn" id="ctxBtn" title="Session context: working dir, model, skills, instructions, MCP">Context</button>
         <span id="sessionInfo"></span>
         <button id="version" type="button" title="Versions &amp; updates"></button>
       </span>
@@ -899,6 +1023,14 @@ addEventListener("DOMContentLoaded", () => applyTheme(themeChoice));
       <input id="mPath" type="text" spellcheck="false" />
       <button class="btn solid" id="mGo">Go</button>
       <button class="btn" id="mHome" title="Home">~</button>
+    </div>
+    <div class="mrow">
+      <label for="mMode">Session mode</label>
+      <select id="mMode">
+        <option value="trusted">Trusted — full tools &amp; shell</option>
+        <option value="plan" id="mModePlan" disabled>Plan — chat only</option>
+      </select>
+      <span class="mhint" id="mModeHint">Plan is not configured</span>
     </div>
     <div class="list" id="mList"></div>
     <div class="mfoot">
@@ -1036,6 +1168,61 @@ addEventListener("DOMContentLoaded", () => applyTheme(themeChoice));
           <button type="button" class="btn primary" id="pBackupExport">Download backup</button>
         </div>
       </div>
+    </div>
+  </div>
+</div>
+
+<dialog id="sessionsPanel" aria-labelledby="sessionsTitle">
+  <div class="sd-head">
+    <b id="sessionsTitle">Open sessions</b><span class="spacer"></span>
+    <button class="btn" id="sessionsNew">New session</button>
+    <button class="btn" id="sessionsClose" autofocus>Close</button>
+  </div>
+  <div id="sessionsList"></div>
+</dialog>
+
+<dialog id="ctxPanel" aria-labelledby="ctxTitle">
+  <div class="cp-head">
+    <b id="ctxTitle">Session context</b>
+    <span class="cp-sub" id="ctxSub"></span>
+    <span class="spacer"></span>
+    <button class="btn" id="ctxRefresh" title="Reload context from Pi">↻ Refresh</button>
+    <button class="btn" id="ctxClose">Close</button>
+  </div>
+  <div id="ctxBody" aria-live="polite"></div>
+  <div class="cp-file">
+    <h3 id="cfHead">File preview</h3>
+    <div class="cp-frow">
+      <label for="cfPath" style="font-size:12px;color:var(--dim)">Path</label>
+      <input type="text" id="cfPath" spellcheck="false" autocomplete="off" placeholder="workspace-relative path">
+      <label for="cfStart" style="font-size:12px;color:var(--dim)">Lines</label>
+      <input type="number" id="cfStart" min="1" step="1" placeholder="from" aria-label="Start line (inclusive, optional)">
+      <input type="number" id="cfEnd" min="1" step="1" placeholder="to" aria-label="End line (inclusive, optional)">
+      <button class="btn" id="cfLoad">Preview</button>
+    </div>
+    <div id="cfPrev" hidden>
+      <div id="cfMeta" role="status"></div>
+      <pre id="cfText" tabindex="0" aria-labelledby="cfHead"></pre>
+      <div class="cp-foot">
+        <button class="btn solid" id="cfAttach" disabled>Attach to composer</button>
+        <span class="cp-note" id="cfNote" style="margin-top:0">Sending shares the attached text with the selected model. Check it for secrets first.</span>
+      </div>
+    </div>
+  </div>
+</dialog>
+
+<div id="wtOverlay">
+  <div id="wtModal" role="dialog" aria-modal="true" aria-labelledby="wtTitle">
+    <div class="mhead">
+      <b id="wtTitle">Working tree</b>
+      <span id="wtRoot" title="Repository root"></span>
+      <span class="spacer"></span>
+      <button class="btn" id="wtRefresh" title="Refresh change list">↻ Refresh</button>
+      <button class="btn" id="wtClose">Close</button>
+    </div>
+    <div class="wt-body">
+      <div class="wt-files" id="wtGroups" aria-busy="false"></div>
+      <div class="wt-preview" id="wtPreview" aria-live="polite"></div>
     </div>
   </div>
 </div>
@@ -1282,12 +1469,54 @@ let activeSid = null, renderedSid = null;
 let models = [];
 let queueMode = "steer";
 const active = () => sessions.get(activeSid);
+const ACTIVE_SESSION_KEY = "pi-piper.active-session";
+const DASHBOARD_LABELS = { idle: "Idle", running: "Running", waiting: "Waiting for input", interrupted: "Interrupted", failed: "Failed", reconnecting: "Reconnecting" };
+
+function renderDashboard() {
+  if (!$("sessionsPanel").open) return;
+  const list = $("sessionsList");
+  const focused = document.activeElement?.dataset?.sessionId;
+  list.replaceChildren();
+  const projects = new Map();
+  for (const s of sessions.values()) {
+    if (!projects.has(s.cwd)) projects.set(s.cwd, []);
+    projects.get(s.cwd).push(s);
+  }
+  if (!sessions.size) list.textContent = "No open sessions.";
+  for (const [cwd, items] of projects) {
+    const group = document.createElement("section");
+    const label = document.createElement("h3"); label.className = "sd-project"; label.textContent = cwd;
+    group.appendChild(label);
+    for (const s of items) {
+      const status = s.sseLost ? "reconnecting" : s.status;
+      const button = document.createElement("button");
+      button.className = "btn sd-row"; button.dataset.sessionId = s.sid;
+      if (s.sid === activeSid) button.setAttribute("aria-current", "true");
+      const plan = s.permissionMode === "plan";
+      const name = document.createElement("span"); name.textContent = (plan ? "🗒 " : "") + (s.name || baseName(s.cwd));
+      if (plan) name.title = "Plan session — chat only: no model tools, shell, slash commands, images, or extensions/MCP";
+      const badge = document.createElement("span"); badge.className = "sd-status " + status;
+      badge.textContent = (plan ? "plan · " : "") + (DASHBOARD_LABELS[status] || DASHBOARD_LABELS.idle);
+      button.append(name, badge);
+      button.onclick = () => { $("sessionsPanel").close(); switchTo(s.sid); };
+      group.appendChild(button);
+    }
+    list.appendChild(group);
+    if (focused) for (const button of group.querySelectorAll("button")) if (button.dataset.sessionId === focused) button.focus();
+  }
+}
+$("sessionsBtn").onclick = () => { $("sessionsPanel").showModal(); renderDashboard(); };
+$("sessionsClose").onclick = () => $("sessionsPanel").close();
+$("sessionsNew").onclick = () => { $("sessionsPanel").close(); openPicker(); };
 
 function makeSession(info) {
   const sess = {
     sid: info.sid, cwd: info.cwd, name: info.name || null,
-    es: null, isStreaming: false, piAlive: info.running,
+    es: null, isStreaming: !!info.turnActive, piAlive: info.running, status: info.status || "idle",
+    chatEpoch: info.chatEpoch, historySeq: 0, loadingChat: null,
     queue: [], lastUser: null, cmdCache: null, stats: null,
+    permissionMode: info.permissionMode === "plan" ? "plan" : "trusted",
+    att: [], draft: "",              // composer state is never shared across tabs
     pendingDialogs: [], bashLog: [], streamBuf: { text: "", think: "" },
     autoCpt: true, exited: null,            // exited: { code } while pi is down
     extStatus: new Map(), widgets: new Map(), extTitle: null, // extension UI state
@@ -1296,36 +1525,78 @@ function makeSession(info) {
   attachEvents(sess);
   return sess;
 }
+function applySessionInfo(sess, info) {
+  sess.cwd = info.cwd;
+  sess.name = info.name || null;
+  sess.status = info.status;
+  if (info.permissionMode !== undefined) sess.permissionMode = info.permissionMode === "plan" ? "plan" : "trusted";
+  sess.piAlive = info.running;
+  sess.isStreaming = !!info.turnActive;
+  if (sess.piAlive) sess.exited = null;
+  if (!sess.piAlive || sess.status === "interrupted") {
+    for (const req of [...sess.pendingDialogs]) closeSessionDialog(sess, req.id, "interrupted");
+  }
+  renderTabs();
+  if (sess.sid === activeSid) { updatePill(); renderBanner(); }
+}
+
 function attachEvents(sess) {
-  if (sess.es) sess.es.close();
-  sess.es = new EventSource("/api/events?sid=" + encodeURIComponent(sess.sid));
-  sess.es.onmessage = (e) => {
+  sess.es?.close();
+  const es = sess.es = new EventSource("/api/events?sid=" + encodeURIComponent(sess.sid));
+  es.onmessage = (e) => {
+    if (sess.es !== es || !sessions.has(sess.sid)) return;
     let rec; try { rec = JSON.parse(e.data); } catch { return; }
+    if (rec.type === "session_snapshot") {
+      const changed = sess.chatEpoch !== rec.session.chatEpoch;
+      const recovering = sess.sseLost || changed;
+      sess.sseLost = false;
+      sess.chatEpoch = rec.session.chatEpoch;
+      if (recovering) { sess.historySeq = 0; sess.streamBuf = { text: "", think: "" }; }
+      if (sess.sid === activeSid && recovering) {
+        // Set loading before reconciling dialogs so they're rebuilt with the transcript.
+        renderedSid = null;
+        switchTo(sess.sid);
+      }
+      applySessionInfo(sess, rec.session);
+      const ids = new Set(rec.dialogs.map((req) => req.id));
+      for (const req of [...sess.pendingDialogs]) if (!ids.has(req.id)) closeSessionDialog(sess, req.id, "no longer pending");
+      for (const req of rec.dialogs) onExtUi(sess, req, true);
+      return;
+    }
+    if (rec.type === "session_status") { applySessionInfo(sess, rec.session); return; }
+    if (rec.type === "session_dialog_closed") { closeSessionDialog(sess, rec.id, rec.reason); return; }
     sess.lastEventAt = Date.now();
     if (rec.type === "agent_start") sess.turnStart = sess.lastEventAt;
-    // session-level bookkeeping that must happen whether or not the tab is visible
     if (rec.type === "extension_ui_request") { onExtUi(sess, rec); return; }
     if (rec.type === "message_start" && rec.message?.role === "user") dequeue(sess, rec.message);
     if (rec.type === "agent_settled" && sess.queue.length) { sess.queue = []; if (sess.sid === activeSid) renderQueue(); }
     if (rec.type === "pi_exited" || rec.type === "pi_spawn_error") {
       sess.exited = { code: rec.code ?? null, error: rec.error || null };
-      sess.pendingDialogs = []; // pi is gone — nobody is waiting for these answers
+      for (const req of [...sess.pendingDialogs]) closeSessionDialog(sess, req.id, "interrupted");
+    }
+    if (rec.type === "cwd_changed") sess.cwd = rec.cwd;
+    if (rec.type === "session_info_changed") sess.name = rec.name || null;
+    if (Number.isInteger(rec.chatSeq)) {
+      if (rec.chatEpoch !== sess.chatEpoch || rec.chatSeq <= sess.historySeq) return;
+      const load = sess.loadingChat;
+      if (load && sess.sid === activeSid) {
+        // Bounded in-flight buffer only. If history took too long, fetch a newer snapshot.
+        load.bytes += e.data.length;
+        if (load.events.length >= 300 || load.bytes > 512 * 1024) load.overflow = true;
+        if (!load.overflow) load.events.push(rec);
+        return;
+      }
     }
     if (sess.sid === activeSid) onEvent(rec);
     else onBackground(sess, rec);
   };
-  // Without these, a dropped server connection looked exactly like "still thinking".
-  sess.es.onerror = () => {
+  es.onerror = () => {
+    if (sess.es !== es || !sessions.has(sess.sid)) return;
     sess.sseLost = true;
+    renderDashboard();
     if (sess.sid !== activeSid) return;
-    if (sess.es.readyState === EventSource.CLOSED) setActivity("Disconnected from the pi-piper server — reload the page", false);
+    if (es.readyState === EventSource.CLOSED) setActivity("Disconnected from the pi-piper server — reload the page", false);
     else setActivity("Connection to server lost — reconnecting…", true);
-  };
-  sess.es.onopen = () => {
-    if (!sess.sseLost) return;
-    sess.sseLost = false;
-    // events were missed while disconnected: rebuild the transcript from pi's history
-    if (sess.sid === activeSid) { renderedSid = null; switchTo(sess.sid); }
   };
 }
 function onBackground(sess, rec) {
@@ -1370,6 +1641,11 @@ function renderTabs() {
     const tx = document.createElement("span"); tx.className = "tx"; tx.textContent = "✕";
     tx.title = "Close session";
     t.append(dot, nm, tx);
+    if (s.permissionMode === "plan") {
+      const md = document.createElement("span"); md.className = "tplan"; md.textContent = "plan";
+      md.title = "Plan session — chat only: no model tools, shell, slash commands, images, or extensions/MCP";
+      t.appendChild(md);
+    }
     t.onclick = () => switchTo(s.sid);
     nm.ondblclick = (e) => { e.stopPropagation(); renameSession(s); };
     tx.onclick = (e) => { e.stopPropagation(); closeTab(s.sid); };
@@ -1380,6 +1656,23 @@ function renderTabs() {
   plus.onclick = () => openPicker();
   el.appendChild(plus);
   updateTitle();
+  renderDashboard();
+  updatePlanUI();
+}
+// Plan (chat-only) sessions: scope-limited chrome. Only the active session's mode matters
+// for the shared header/composer controls; other tabs keep their own trusted UI.
+function updatePlanUI() {
+  const s = active();
+  const plan = s?.permissionMode === "plan";
+  $("planBadge").hidden = !plan;
+  $("planNotice").hidden = !plan;
+  modelSel.hidden = plan;
+  thinkingSel.hidden = plan;
+  $("slashHint").hidden = plan;
+  $("shellHint").hidden = plan;
+  input.placeholder = plan
+    ? "Message pi…  (Plan: chat only — no tools, shell or / commands; text attachments OK)"
+    : "Message pi…  ( / commands · ! shell · paste or drop images & files)";
 }
 function renameSession(s) {
   const el = $("tabs");
@@ -1423,6 +1716,7 @@ async function closeTab(sid) {
   if (!r || (!r.ok && r.status !== 404)) { toast("close failed", "error"); return; }
   if (s) { s.es?.close(); sessions.delete(sid); }
   if (activeSid === sid) {
+    if (wt.open) wtClose();
     const rest = [...sessions.values()];
     if (rest.length) switchTo(rest[0].sid);
     else {
@@ -1467,30 +1761,55 @@ function rebuildLiveStream(s) {
 }
 
 async function switchTo(sid) {
-  if (sid === activeSid && renderedSid === sid) return;
+  const s = sessions.get(sid);
+  if (!s || (sid === activeSid && renderedSid === sid)) return;
+  const previous = active();
+  const changedSession = activeSid !== sid;
+  if (changedSession && previous) {
+    previous.loadingChat = null;
+    previous.draft = input.value;
+  }
   activeSid = sid;
-  const s = active();
+  try { sessionStorage.setItem(ACTIVE_SESSION_KEY, sid); } catch {}
+  if (changedSession) {
+    input.value = s.draft; autosize();
+    if ($("ctxPanel").open) ctxClosePanel();
+  }
+  renderAttachments();
+  if (changedSession && wt.open) wtLoadChanges();
   stream = null;
   hideRetryBar(); hideCtxPop(); hideQPop(); closeSlash();
   renderTabs(); updatePill(); renderBanner(); renderExtUi();
   if (renderedSid !== sid) {
+    const load = s.loadingChat = { events: [], bytes: 0, overflow: false };
     setActivity("Loading…", false);
-    const msgs = await send({ type: "get_messages" }, 20000, sid);
-    if (sid !== activeSid) return; // switched away mid-load
-    renderAll(msgs.data?.messages || []);
-    stream = null; // an event during the await may have built a stream in the now-wiped DOM
+    let msgs;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      load.events = []; load.bytes = 0; load.overflow = false;
+      msgs = await send({ type: "get_messages" }, 20000, sid);
+      if (sid !== activeSid || s.loadingChat !== load) return;
+      if (!load.overflow || !msgs.success) break;
+    }
+    s.loadingChat = null;
+    if (msgs.chatEpoch && msgs.chatEpoch !== s.chatEpoch) return; // another child now owns the transcript
+    s.historySeq = msgs.chatSeq ?? 0;
+    if (msgs.success || changedSession) renderAll(msgs.data?.messages || []);
+    stream = null;
     renderedSid = sid;
-    // replay ephemeral per-session state that isn't part of message history
-    for (const entry of s.bashLog) if (entry.running) { userMsg(null, entry.cmd); bashBlockDom(entry); }
+    // Rebuild live UI without replaying prompts or approval responses.
+    for (const entry of s.bashLog) if (entry.running && !entry.el?.isConnected) { userMsg(null, entry.cmd); bashBlockDom(entry); }
     for (const req of s.pendingDialogs) buildDialog(req, s);
-    if (s.isStreaming) rebuildLiveStream(s);
+    if (s.isStreaming && (s.streamBuf.text || s.streamBuf.think)) rebuildLiveStream(s);
+    for (const rec of load.events) if (rec.chatEpoch === s.chatEpoch && rec.chatSeq > s.historySeq) onEvent(rec);
     renderQueue();
-    setActivity(s.isStreaming ? "Working…" : "Ready", !!s.isStreaming);
+    if (!msgs.success && s.piAlive) setActivity("Could not refresh the transcript — reload the page to retry", false);
+    else if (load.overflow) setActivity("Transcript caught up to a snapshot — reload to refresh", false);
+    else setActivity(s.isStreaming ? "Working…" : "Ready", !!s.isStreaming);
     scrollToBottom(true);
   }
   refreshState();
   refreshCtx();
-  input.focus();
+  if (!wt.open && !$("sessionsPanel").open) input.focus();
 }
 
 // ================= message rendering =================
@@ -1710,7 +2029,7 @@ async function refreshCtx() {
 }
 function hideCtxPop() { $("ctxpop").classList.remove("show"); }
 async function doExportHtml() {
-  const s = active(); if (!s) return;
+  const s = active(); if (!s || s.permissionMode === "plan") return;
   hideCtxPop();
   const r = await send({ type: "export_html" }, 60000, s.sid);
   if (!r.success) { toast("export failed: " + (r.error || "unknown"), "error"); return; }
@@ -1744,6 +2063,7 @@ $("ctx").onclick = (e) => {
   const pop = $("ctxpop");
   if (pop.classList.contains("show")) { hideCtxPop(); return; }
   const st = active()?.stats;
+  const plan = active()?.permissionMode === "plan";
   const fmt = (n) => (n || 0).toLocaleString();
   const cu = st?.contextUsage || {};
   pop.innerHTML = `
@@ -1751,16 +2071,18 @@ $("ctx").onclick = (e) => {
     <div class="row"><span>session tokens (in / out / cache)</span><b>${fmt(st?.tokens?.input)} / ${fmt(st?.tokens?.output)} / ${fmt(st?.tokens?.cacheRead)}</b></div>
     <div class="row"><span>session cost</span><b>$${(st?.cost ?? 0).toFixed(3)}</b></div>
     <div class="row"><span>messages / tool calls</span><b>${st?.totalMessages ?? "—"} / ${st?.toolCalls ?? "—"}</b></div>
-    <div class="row"><span>auto-compaction</span><b id="autoCptLabel">${active()?.autoCpt ? "on" : "off"}</b></div>
+    ${plan ? "" : `<div class="row"><span>auto-compaction</span><b id="autoCptLabel">${active()?.autoCpt ? "on" : "off"}</b></div>
     <div class="actions">
       <button id="doCompact">⟲ Compact now</button>
       <button id="toggleCpt">auto-compaction: ${active()?.autoCpt ? "on" : "off"}</button>
       <button id="doExport">⤓ Export HTML</button>
-    </div>`;
+    </div>`}`;
   pop.classList.add("show");
-  pop.querySelector("#doCompact").onclick = () => doCompact();
-  pop.querySelector("#toggleCpt").onclick = () => toggleAutoCpt();
-  pop.querySelector("#doExport").onclick = () => doExportHtml();
+  if (!plan) {
+    pop.querySelector("#doCompact").onclick = () => doCompact();
+    pop.querySelector("#toggleCpt").onclick = () => toggleAutoCpt();
+    pop.querySelector("#doExport").onclick = () => doExportHtml();
+  }
 };
 async function doCompact() {
   const s = active(); if (!s) return;
@@ -1823,7 +2145,7 @@ function endStream() {
 // Dialog methods (select / confirm / input / editor) wait for an extension_ui_response
 // carrying `value`, `confirmed` or `cancelled`. The others are fire-and-forget.
 const DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
-function onExtUi(sess, req) {
+function onExtUi(sess, req, fromSnapshot = false) {
   const isActive = sess.sid === activeSid;
   const label = sess.name || baseName(sess.cwd);
   switch (req.method) {
@@ -1847,21 +2169,20 @@ function onExtUi(sess, req) {
       if (isActive) { input.value = req.text ?? ""; autosize(); input.focus(); }
       return;
   }
-  if (!DIALOG_METHODS.has(req.method)) return; // unknown method: nothing to render
+  if (!DIALOG_METHODS.has(req.method) || sess.pendingDialogs.some((x) => x.id === req.id)) return;
   sess.pendingDialogs.push(req);
-  // with a timeout, pi auto-resolves the dialog itself — stop offering it afterwards
-  if (req.timeout > 0) setTimeout(() => expireDialog(sess, req), req.timeout);
-  if (isActive) buildDialog(req, sess);
-  else toast(`${label} is waiting for your answer`, "warn");
+  if (isActive) { if (!sess.loadingChat) buildDialog(req, sess); }
+  else if (!fromSnapshot) toast(`${label} is waiting for your answer`, "warn");
   renderTabs();
 }
-function expireDialog(sess, req) {
-  if (!sess.pendingDialogs.includes(req)) return;
+function closeSessionDialog(sess, id, reason) {
+  const req = sess.pendingDialogs.find((x) => x.id === id);
+  if (!req) return;
   sess.pendingDialogs = sess.pendingDialogs.filter((x) => x !== req);
   const d = req.el;
   if (d?.isConnected && !d.classList.contains("answered")) {
     d.classList.add("answered");
-    const a = document.createElement("div"); a.className = "answer"; a.textContent = "→ timed out (pi used its default)";
+    const a = document.createElement("div"); a.className = "answer"; a.textContent = "→ " + (reason || "no longer pending");
     d.appendChild(a);
   }
   renderTabs();
@@ -1879,6 +2200,7 @@ function renderExtUi() {
   w.classList.toggle("show", !!w.children.length);
 }
 function buildDialog(req, sess) {
+  if (req.el?.isConnected) return;
   killEmptyState();
   const d = document.createElement("div");
   d.className = "dialog";
@@ -1940,6 +2262,7 @@ function buildDialog(req, sess) {
 // ================= banner (per session: pi exited) =================
 function renderBanner() {
   const s = active();
+  $("interruptedNotice").hidden = s?.status !== "interrupted";
   const show = !!s?.exited;
   $("banner").style.display = show ? "flex" : "none";
   if (show) $("bannerText").textContent = s.exited.error
@@ -1982,7 +2305,7 @@ function onEvent(rec) {
       refreshCtx();
       break;
     case "cwd_changed":
-      if (s) { s.cwd = rec.cwd; updatePill(); }
+      if (s) { s.cwd = rec.cwd; updatePill(); if (wt.open) wtLoadChanges(); }
       break;
     case "session_info_changed":
       if (s) {
@@ -2160,6 +2483,7 @@ async function runBash(cmdStr) {
 // ================= slash menu =================
 let slashItems = [], slashIdx = 0, slashOpen = false;
 function slashVisible() {
+  if (active()?.permissionMode === "plan") return false;
   const v = input.value;
   return v.startsWith("/") && !v.includes("\n") && !v.includes("  ");
 }
@@ -2294,7 +2618,6 @@ $("qmode").onclick = (e) => {
 };
 
 // ================= send =================
-let attachments = [];
 function autosize() {
   input.style.height = "auto";
   input.style.height = Math.min(200, input.scrollHeight) + "px";
@@ -2321,6 +2644,10 @@ async function doSend(raw, isRetry = false) {
   if (!s) return false;
   const text = raw.trim();
   if (!text) return false;
+  if (s.permissionMode === "plan" && /^[!/]/.test(text)) {
+    toast("Plan accepts plain text only. Open a Trusted session for shell or slash commands.", "warn");
+    return false;
+  }
 
   if (text.startsWith("!")) {
     const cmdStr = text.slice(1).trim();
@@ -2334,7 +2661,7 @@ async function doSend(raw, isRetry = false) {
   let msg = text;
   const images = [];
   // a retry resends the last message as-is; the composer's current draft stays untouched
-  for (const a of isRetry ? [] : attachments) {
+  for (const a of isRetry ? [] : s.att) {
     if (a.kind === "image") images.push({ type: "image", data: a.data, mimeType: a.mimeType });
     else msg = (msg ? msg + "\n\n" : "") + `--- attached file: ${a.name} ---\n${a.text}\n--- end of ${a.name} ---`;
   }
@@ -2352,23 +2679,33 @@ async function doSend(raw, isRetry = false) {
   }
 
   const prevUser = s.lastUser, prevImages = s.lastImages;
-  const sentAttachments = attachments;
+  const sentAttachments = s.att.slice();
+  const streamingBehavior = queueMode;
   s.lastUser = msg;
   s.lastImages = images;
-  if (!isRetry) { input.value = ""; autosize(); closeSlash(); clearAttachments(); }
+  if (!isRetry) { input.value = s.draft = ""; autosize(); closeSlash(); s.att.length = 0; renderAttachments(); }
 
   const cmd = { type: "prompt", message: msg };
   if (images.length) cmd.images = images;
   let queued = false;
   if (s.isStreaming && !isRetry) {
-    cmd.streamingBehavior = queueMode;
+    cmd.streamingBehavior = streamingBehavior;
     queued = true;
   }
   const r = await send(cmd, 120000, s.sid);
   if (!r.success) {
     toast((queued ? "queue" : "send") + " failed: " + (r.error || "unknown"), "error");
     // put everything back so it can be re-sent (no transcript echo — it was never delivered)
-    if (!isRetry) { input.value = raw; autosize(); attachments = sentAttachments; renderAttachments(); }
+    if (!isRetry && sessions.get(s.sid) === s) {
+      if (s.sid === activeSid) {
+        if (!input.value) input.value = raw;
+        autosize();
+      } else if (!s.draft) s.draft = raw;
+      for (const attachment of sentAttachments) {
+        if (!s.att.includes(attachment)) s.att.push(attachment);
+      }
+      if (s.sid === activeSid) renderAttachments();
+    }
     s.lastUser = prevUser; s.lastImages = prevImages;
     return false;
   }
@@ -2376,11 +2713,13 @@ async function doSend(raw, isRetry = false) {
     const chip = document.createElement("span");
     chip.className = "qchip";
     chip.dataset.msg = msg; // matched against the delivered user message in dequeue()
-    const modeLbl = queueMode === "steer" ? "steer" : "queue";
+    const modeLbl = streamingBehavior === "steer" ? "steer" : "queue";
     chip.innerHTML = `<span class="qmode">${modeLbl}</span><span class="qtxt">${esc(String(text).slice(0, 80))}</span>`;
     s.queue.push(chip);
-    renderQueue();
-    setActivity(s.isStreaming ? "Working… (message queued)" : "Ready", s.isStreaming);
+    if (s.sid === activeSid) {
+      renderQueue();
+      setActivity(s.isStreaming ? "Working… (message queued)" : "Ready", s.isStreaming);
+    }
   }
   return true;
 }
@@ -2394,6 +2733,7 @@ const MAX_TEXT = 100 * 1024;
 function renderAttachments() {
   const row = $("attachrow");
   row.innerHTML = "";
+  const attachments = active()?.att ?? [];
   attachments.forEach((a, i) => {
     const c = document.createElement("span");
     c.className = "chip";
@@ -2407,11 +2747,18 @@ function renderAttachments() {
   });
   row.style.display = attachments.length ? "flex" : "none";
 }
-function clearAttachments() { attachments = []; renderAttachments(); }
-
 function addFile(f) {
+  const s = active();
+  if (!s) return;
+  const attachments = s.att;
+  const add = (attachment) => {
+    if (sessions.get(s.sid) !== s) return;
+    attachments.push(attachment);
+    if (s.sid === activeSid) renderAttachments();
+  };
   if (f.size > MAX_IMAGE) { toast(`too big: ${f.name} (${(f.size/1048576).toFixed(1)}MB)`, "warn"); return; }
   const isImage = IMG_TYPES.includes(f.type);
+  if (isImage && s.permissionMode === "plan") { toast("Plan accepts text attachments only", "warn"); return; }
   if (isImage && !attachments.some(a => a.kind === "image") && !modelAcceptsImages(activeModel()))
     toast(`heads-up: ${activeModel().name || activeModel().id} can't see images — switching models before sending`, "warn");
   const looksText = !isImage && (f.type.startsWith("text/") || f.type === "" || TEXT_EXT.test(f.name));
@@ -2419,16 +2766,14 @@ function addFile(f) {
   const reader = new FileReader();
   if (isImage) {
     reader.onload = () => {
-      attachments.push({ kind: "image", name: f.name, mimeType: f.type,
+      add({ kind: "image", name: f.name, mimeType: f.type,
         data: String(reader.result).split(",")[1], size: f.size, dataUrl: reader.result });
-      renderAttachments();
     };
     reader.readAsDataURL(f);
   } else {
     if (f.size > MAX_TEXT) { toast(`${f.name} too large to inline (>${MAX_TEXT/1024}KB)`, "warn"); return; }
     reader.onload = () => {
-      attachments.push({ kind: "text", name: f.name, text: String(reader.result), size: f.size });
-      renderAttachments();
+      add({ kind: "text", name: f.name, text: String(reader.result), size: f.size });
     };
     reader.readAsText(f);
   }
@@ -2456,6 +2801,208 @@ document.addEventListener("drop", (e) => {
     for (const f of e.dataTransfer?.files || []) addFile(f);
   }
 });
+
+// ================= context panel =================
+// GET /api/context?sid describes what Pi reports for a session: working dir, model,
+// discovered skill commands, base instructions, configured MCP servers, and registered
+// MCP tool names. `null` means Pi could not report that field (unavailable); an empty
+// array means there genuinely are none. The two are rendered differently on purpose.
+const CTX_NA = "unavailable — Pi did not report this";
+let ctxSid = null;     // session the open panel is bound to
+let ctxToken = 0;      // discards stale /api/context responses
+let cfToken = 0;       // discards stale file-preview responses
+let cfPrev = null;     // { sid, path, text, start, end, size } for the loaded preview
+
+function ctxSection(title) {
+  const sec = document.createElement("section");
+  sec.className = "cp-sec";
+  const h = document.createElement("h3");
+  h.textContent = title;
+  sec.appendChild(h);
+  $("ctxBody").appendChild(sec);
+  return sec;
+}
+function ctxValue(sec, v) {
+  const d = document.createElement("div");
+  d.className = "cp-kv" + (v == null ? " cp-na" : "");
+  d.textContent = v == null ? CTX_NA : v;
+  sec.appendChild(d);
+}
+function ctxList(sec, items) {
+  const ul = document.createElement("ul");
+  ul.className = "cp-list";
+  for (const it of items) { const li = document.createElement("li"); li.textContent = it; ul.appendChild(li); }
+  sec.appendChild(ul);
+}
+function ctxNote(sec, text) {
+  const n = document.createElement("div");
+  n.className = "cp-note";
+  n.textContent = text;
+  sec.appendChild(n);
+}
+
+function renderContext(d) {
+  $("ctxBody").replaceChildren();
+  ctxValue(ctxSection("Working directory"), d.cwd || "—");
+
+  const model = ctxSection("Model");
+  if (d.model == null) ctxValue(model, null);
+  else ctxValue(model, [d.model.name, d.model.id, d.model.provider].filter(Boolean).join(" · ") || "—");
+
+  const skills = ctxSection("Skills (discovered commands)");
+  if (d.skills == null) ctxValue(skills, null);
+  else if (!d.skills.length) ctxValue(skills, "none discovered");
+  else {
+    ctxList(skills, d.skills.map((s) => `${s.name}${s.scope ? " (" + s.scope + ")" : ""}`));
+    ctxNote(skills, "Pi reports these skill commands as available; this doesn’t say which skills were invoked.");
+  }
+
+  const instr = ctxSection("Instructions");
+  if (d.instructions == null) ctxValue(instr, "Not reported yet. Paths become available after Pi starts a model turn in this process.");
+  else if (!d.instructions.length) ctxValue(instr, "none reported");
+  else {
+    ctxList(instr, d.instructions.map((i) => (typeof i === "string" ? i : i?.path)).filter(Boolean));
+    ctxNote(instr, "Base instruction paths reported at the start of the latest model turn. Later extensions may change what is sent.");
+  }
+
+  const mcp = ctxSection("MCP servers (configured)");
+  if (!Array.isArray(d.mcp)) ctxValue(mcp, null);
+  else if (!d.mcp.length) ctxValue(mcp, "No readable file entries found");
+  else ctxList(mcp, d.mcp.map((m) => `${m.name} (${m.scope}) — ${m.enabled ? "not explicitly disabled" : "disabled in file"}`));
+  ctxNote(mcp, "File entries don’t prove Pi loaded them or that a server is connected. Project trust and overrides can change the effective configuration. Live connection state isn’t available here.");
+
+  const tools = ctxSection("MCP tools (registered names)");
+  if (d.mcpTools == null) ctxValue(tools, null);
+  else if (!d.mcpTools.length) ctxValue(tools, "none registered");
+  else {
+    const selected = new Set(d.mcpActive ?? []);
+    ctxList(tools, d.mcpTools.map((name) => name + (selected.has(name) ? " — selected by Pi" : "")));
+    ctxNote(tools, "Pi’s current selection is not a permission check. Unselected tools may be reachable through discovery or code mode.");
+  }
+}
+
+async function loadContext() {
+  const sid = ctxSid;
+  if (!sid) return;
+  const tok = ++ctxToken;
+  const body = $("ctxBody");
+  body.replaceChildren();
+  const st = document.createElement("div");
+  st.className = "cp-kv cp-na"; st.textContent = "Loading…";
+  body.appendChild(st);
+  let d;
+  try {
+    const r = await fetch("/api/context?sid=" + encodeURIComponent(sid));
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    d = await r.json();
+  } catch (e) {
+    if (tok !== ctxToken || sid !== ctxSid || sid !== activeSid || !$("ctxPanel").open) return;
+    body.replaceChildren();
+    const err = document.createElement("div");
+    err.className = "cp-kv cp-na";
+    err.textContent = "Could not load context: " + (e?.message || e);
+    body.appendChild(err);
+    return;
+  }
+  if (tok !== ctxToken || sid !== ctxSid || sid !== activeSid || !$("ctxPanel").open) return;
+  renderContext(d || {});
+}
+
+// Clears the visible preview and invalidates any in-flight file response; called on
+// path/line changes, session switches, and dialog close so stale previews never linger.
+function ctxResetPreview() {
+  cfToken++;
+  cfPrev = null;
+  $("cfPrev").hidden = true;
+  $("cfText").textContent = "";
+  $("cfMeta").textContent = "";
+  $("cfAttach").disabled = true;
+}
+
+async function ctxLoadPreview() {
+  const sid = ctxSid;
+  if (!sid) return;
+  const path = $("cfPath").value;
+  if (!path) { toast("enter a workspace-relative file path", "warn"); return; }
+  const sVal = $("cfStart").value, eVal = $("cfEnd").value;
+  const start = sVal ? Number(sVal) : null, end = eVal ? Number(eVal) : null;
+  if ($("cfStart").validity.badInput || $("cfEnd").validity.badInput ||
+      ((sVal || eVal) && (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 1 || start > end))) {
+    toast("enter both start and end lines (inclusive, starting at 1), or leave both blank", "warn"); return;
+  }
+
+  const tok = ++cfToken;
+  cfPrev = null;
+  $("cfAttach").disabled = true;
+  $("cfPrev").hidden = false;
+  $("cfMeta").textContent = "Loading…";
+  $("cfText").textContent = "";
+
+  let qs = "?sid=" + encodeURIComponent(sid) + "&path=" + encodeURIComponent(path);
+  if (start != null) qs += "&start=" + start;
+  if (end != null) qs += "&end=" + end;
+  let d;
+  try {
+    const r = await fetch("/api/context/file" + qs);
+    d = await r.json();
+    if (!r.ok) throw new Error(d.error || "HTTP " + r.status);
+  } catch (e) {
+    if (tok !== cfToken || sid !== activeSid || !$("ctxPanel").open) return;
+    $("cfMeta").textContent = "Preview failed: " + (e?.message || e);
+    return;
+  }
+  if (tok !== cfToken || sid !== ctxSid || sid !== activeSid || !$("ctxPanel").open) return;
+
+  cfPrev = {
+    sid, path: d.path || path, text: String(d.text ?? ""),
+    start: d.start ?? start, end: d.end ?? end,
+    size: typeof d.size === "number" ? d.size : null,
+  };
+  const bits = [cfPrev.path];
+  if (cfPrev.end > 0) bits.push(`lines ${cfPrev.start}–${cfPrev.end}`);
+  if (cfPrev.size != null) bits.push(`${(cfPrev.size / 1024).toFixed(1)} KB`);
+  $("cfMeta").textContent = bits.join(" · ");
+  // text-only preview: textContent only, never innerHTML — file content is untrusted
+  $("cfText").textContent = cfPrev.text || "(empty)";
+  $("cfAttach").disabled = false;
+}
+
+$("ctxBtn").onclick = () => {
+  const s = active();
+  if (!s) { toast("open a session first", "warn"); return; }
+  ctxSid = s.sid;
+  $("ctxSub").textContent = "· " + (s.name || baseName(s.cwd));
+  $("cfPath").value = ""; $("cfStart").value = ""; $("cfEnd").value = "";
+  ctxResetPreview();
+  if (!$("ctxPanel").open) $("ctxPanel").showModal();
+  loadContext();
+};
+function ctxClosePanel() {
+  ctxSid = null;
+  ctxToken++;
+  ctxResetPreview();
+  if ($("ctxPanel").open) $("ctxPanel").close();
+}
+$("ctxRefresh").onclick = () => loadContext();
+$("ctxClose").onclick = ctxClosePanel;
+$("ctxPanel").addEventListener("cancel", (e) => { e.preventDefault(); ctxClosePanel(); });
+$("cfLoad").onclick = () => ctxLoadPreview();
+for (const id of ["cfPath", "cfStart", "cfEnd"]) {
+  $(id).addEventListener("input", ctxResetPreview); // any change invalidates the shown preview
+  $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); ctxLoadPreview(); } });
+}
+$("cfAttach").onclick = () => {
+  if (!cfPrev || cfPrev.sid !== activeSid || !$("ctxPanel").open) return;
+  const sess = active();
+  if (!sess) return;
+  const { path, start, end, text, size } = cfPrev;
+  const name = end > 0 ? `${path}:${start}–${end}` : path;
+  sess.att.push({ kind: "text", name, text, size });
+  renderAttachments();
+  ctxClosePanel();
+  input.focus();
+  toast(`attached ${name}`);
+};
 
 // ================= state / model =================
 const modelSel = $("model");
@@ -2487,7 +3034,7 @@ function syncThinkingOptions(model) {
   if ([...thinkingSel.options].some((o) => o.value === prev)) thinkingSel.value = prev;
 }
 function applyState(st) {
-  if (st.model) {
+  if (st.model && active()?.permissionMode !== "plan") {
     const key = st.model.provider + "::" + st.model.id;
     if (![...modelSel.options].some(o => o.value === key)) {
       const o = document.createElement("option");
@@ -2514,7 +3061,8 @@ function applyState(st) {
 }
 let promptedNoModels = false;
 async function loadModels() {
-  const s = active(); if (!s) return false;
+  const s = [...sessions.values()].find((session) => session.permissionMode !== "plan" && session.piAlive);
+  if (!s) { refreshState(); return true; }
   const r = await send({ type: "get_available_models" }, 30000, s.sid);
   if (!r.success || !Array.isArray(r.data?.models)) return false;
   models = r.data.models;
@@ -2539,7 +3087,7 @@ async function loadModels() {
     const o = document.createElement("option");
     o.value = ""; o.textContent = "No provider connected";
     modelSel.appendChild(o);
-    if (!promptedNoModels) { promptedNoModels = true; openProviders(true); }
+    if (!promptedNoModels && active()?.permissionMode !== "plan") { promptedNoModels = true; openProviders(true); }
   }
   refreshState();
   return true;
@@ -2588,6 +3136,7 @@ async function openPicker() {
   const s = active();
   browsePath = s?.cwd || homePath || "/";
   $("mPath").value = browsePath;
+  $("mMode").value = "trusted";
   $("overlay").classList.add("show");
   await browse(browsePath);
   $("mPath").focus();
@@ -2645,13 +3194,15 @@ $("mUp").onclick = () => {
 $("mGo").onclick = () => browse($("mPath").value.trim() || "/");
 $("mPath").addEventListener("keydown", (e) => { if (e.key === "Enter") browse($("mPath").value.trim() || "/"); });
 $("mOpen").onclick = async () => {
-  const r = await fetch("/api/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cwd: browsePath }) });
+  const cwd = browsePath, permissionMode = $("mMode").value;
+  const r = await fetch("/api/sessions", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ cwd, permissionMode }) });
   const d = await r.json();
   if (!r.ok) { toast(d.error || "failed to create session", "error"); return; }
   $("overlay").classList.remove("show");
-  const s = makeSession(d);
-  toast(`new session in ${baseName(browsePath)}`);
+  makeSession(d);
+  toast(`new ${permissionMode === "plan" ? "Plan " : ""}session in ${baseName(cwd)}`);
   await switchTo(d.sid);
+  if (permissionMode === "trusted") loadModels();
 };
 $("projBtn").onclick = () => openPicker();
 $("overlay").onclick = (e) => { if (e.target.id === "overlay") $("overlay").classList.remove("show"); };
@@ -2662,15 +3213,16 @@ $("bannerBtn").onclick = async () => {
   $("banner").style.display = "none";
   toast("restarting pi…", "warn");
   const r = await fetch("/api/restart", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ sid: s.sid }) }).catch(() => null);
-  if (r?.ok) {
-    s.piAlive = true;
+  const result = await r?.json().catch(() => null);
+  if (r?.ok && result?.running) {
+    applySessionInfo(s, result);
     s.exited = null;
-    renderedSid = null; // force re-render
+    if (s.sid === activeSid) renderedSid = null; // reload only if still viewing this tab
     attachEvents(s);
     renderTabs();
-    await switchTo(s.sid);
+    if (s.sid === activeSid) await switchTo(s.sid);
     toast("pi restarted");
-  } else { toast("restart failed", "error"); renderBanner(); }
+  } else { toast(result?.error || "restart failed", "error"); renderBanner(); }
 };
 
 // ================= providers setup modal =================
@@ -2995,6 +3547,182 @@ $("uRunExt").onclick = async () => {
   }
 };
 
+// ================= working tree panel (Phase 1, read-only) =================
+// Shows staged / unstaged / untracked changes from /api/changes and per-file diffs from
+// /api/changes/diff. Never writes to the repo, and never routes untracked content through
+// the generic file preview (/api/file). Request tokens discard stale results when
+// the user switches sessions, refreshes, or selects a different file.
+const WT_AREAS = [
+  { key: "staged", title: "Staged" },
+  { key: "unstaged", title: "Unstaged" },
+  { key: "untracked", title: "Untracked" },
+];
+const wt = { open: false, loading: false, data: null, err: null, sel: null, chgToken: 0, diffToken: 0 };
+
+function wtSelKey(sel) { return sel ? sel.area + "\u0000" + sel.path : null; }
+
+async function wtLoadChanges() {
+  const sid = activeSid;
+  const token = ++wt.chgToken;
+  wtClearPreview();
+  wt.data = null;
+  wt.err = null;
+  wt.loading = !!sid;
+  $("wtRoot").textContent = "";
+  $("wtRoot").title = "Repository root";
+  wtRenderGroups();
+  if (!sid) return;
+  let data = null, error = null;
+  try {
+    const r = await fetch("/api/changes?sid=" + encodeURIComponent(sid));
+    data = await r.json().catch(() => null);
+    if (!r.ok || !data || !WT_AREAS.every(({ key }) => Array.isArray(data[key]))) {
+      throw new Error(data?.error || `Request failed (HTTP ${r.status})`);
+    }
+  } catch (e) { error = e.message || "Request failed"; }
+  if (token !== wt.chgToken || !wt.open || sid !== activeSid) return;
+  wt.loading = false;
+  wt.err = error;
+  wt.data = error ? null : data;
+  if (wt.data?.root) {
+    $("wtRoot").textContent = wt.data.root;
+    $("wtRoot").title = wt.data.root;
+  }
+  wtRenderGroups();
+}
+
+function wtClearPreview() {
+  wt.sel = null;
+  wt.diffToken++;
+  $("wtPreview").innerHTML = '<div class="wt-phint">Select a file to view its changes.</div>';
+}
+
+function wtRenderGroups() {
+  const box = $("wtGroups");
+  box.setAttribute("aria-busy", wt.loading ? "true" : "false");
+  if (wt.loading) { box.innerHTML = '<div class="wt-phint">Loading changes…</div>'; return; }
+  if (!activeSid) { box.innerHTML = '<div class="wt-phint">Open a session to see its working tree.</div>'; return; }
+  if (wt.err) {
+    box.innerHTML = '<div class="wt-phint">Could not read the working tree.</div>' +
+      `<div class="wt-phint">${esc(wt.err)}</div>` +
+      '<div class="wt-phint"><button class="btn" id="wtRetry">↻ Try again</button></div>';
+    $("wtRetry").onclick = () => wtLoadChanges();
+    return;
+  }
+  if (!wt.data) { box.innerHTML = '<div class="wt-phint">No change data.</div>'; return; }
+  const total = WT_AREAS.reduce((n, a) => n + (wt.data[a.key] || []).length, 0);
+  if (!total) {
+    box.innerHTML = wt.data.truncated ? '<div class="wt-phint">No changes could be shown; this list is incomplete.</div>' :
+      '<div class="wt-phint">No staged, unstaged or untracked changes in this workspace.</div>';
+    return;
+  }
+  let h = "";
+  for (const area of WT_AREAS) {
+    const files = wt.data[area.key] || [];
+    if (!files.length) continue;
+    h += `<div class="wt-group" role="group" aria-label="${esc(area.title)} changes">` +
+      `<div class="wt-ghead">${esc(area.title)} <span class="cnt">${files.length}</span></div>`;
+    files.forEach((f, i) => {
+      const st = String(f.status || "");
+      const cls = /^[AD]/.test(st) ? (st[0] === "D" ? "del" : "add") : "";
+      const on = wtSelKey(wt.sel) === wtSelKey({ area: area.key, path: f.path });
+      h += `<button class="wt-item${on ? " on" : ""}" data-area="${esc(area.key)}" data-idx="${i}" ` +
+        `title="${esc(f.path)}" aria-pressed="${on ? "true" : "false"}">` +
+        `<span class="wt-st ${cls}">${esc(st || "?")}</span><span class="wt-path">${esc(f.path)}</span></button>`;
+    });
+    h += "</div>";
+  }
+  if (wt.data.truncated) {
+    h += '<div class="wt-phint">The server truncated this list — it may not include every changed file.</div>';
+  }
+  box.innerHTML = h;
+  box.querySelectorAll(".wt-item").forEach((b) => {
+    b.onclick = () => wtSelect(b, (wt.data[b.dataset.area] || [])[Number(b.dataset.idx)]);
+  });
+}
+
+async function wtSelect(button, file) {
+  if (!file) return;
+  const area = button.dataset.area;
+  wt.sel = { area, path: file.path };
+  for (const item of $("wtGroups").querySelectorAll(".wt-item")) {
+    item.classList.toggle("on", item === button);
+    item.setAttribute("aria-pressed", String(item === button));
+  }
+  const token = ++wt.diffToken;
+  const sid = activeSid;
+  const prev = $("wtPreview");
+  prev.innerHTML = `<div class="wt-phint">Loading ${esc(file.path)}…</div>`;
+  let d = null;
+  try {
+    const r = await fetch("/api/changes/diff?sid=" + encodeURIComponent(sid) +
+      "&area=" + encodeURIComponent(area) + "&path=" + encodeURIComponent(file.path));
+    d = await r.json().catch(() => null);
+    if (!r.ok || !d || typeof d.patch !== "string") throw new Error(d?.error || `Request failed (HTTP ${r.status})`);
+  } catch (e) {
+    if (token !== wt.diffToken || !wt.open || sid !== activeSid) return;
+    prev.innerHTML = `<div class="wt-phint">Could not load the changes: ${esc(e.message || "request failed")}</div>`;
+    return;
+  }
+  if (token !== wt.diffToken || !wt.open || sid !== activeSid) return;
+  wtRenderDiff(area, file, d);
+}
+
+function wtRenderDiff(area, file, d) {
+  const prev = $("wtPreview");
+  const copy = area !== "untracked" && !!d.patch && !d.binary && !d.truncated;
+  let h = `<div class="wt-phead"><span class="wt-st">${esc(String(file.status || "?"))}</span>` +
+    `<span class="wt-path" title="${esc(file.path)}">${esc(file.path)}</span>` +
+    (copy ? '<button class="btn" id="wtCopyPatch">Copy patch</button>' : "") + '</div>';
+  if (d.note) h += `<div class="wt-note">${esc(d.note)}</div>`;
+  if (d.binary || (d.truncated && !d.patch)) {
+    if (!d.note) h += '<div class="wt-phint">Text is unavailable for this change.</div>';
+  } else if (!d.patch) {
+    h += '<div class="wt-phint">No textual changes to show (e.g. mode change, or an empty file).</div>';
+  } else if (area === "untracked") {
+    // untracked "patch" is a plain-text preview, not a diff: render it without diff colours
+    h += `<div class="wt-note">New file — plain-text preview (${d.truncated ? "truncated" : "full file"}).</div>` +
+      `<pre class="wt-patch">${esc(d.patch)}</pre>`;
+  } else {
+    h += `<pre class="wt-patch" tabindex="0">${highlightDiff(d.patch)}</pre>`;
+  }
+  prev.innerHTML = h;
+  if (copy) $("wtCopyPatch").onclick = async () => {
+    try {
+      await navigator.clipboard.writeText(d.patch);
+      toast("Patch copied");
+    } catch { toast("Clipboard unavailable — select and copy the diff instead", "warn"); }
+  };
+}
+
+function wtOpenPanel() {
+  wt.open = true;
+  $("wtOverlay").classList.add("show");
+  $("wtClose").focus();
+  wtLoadChanges();
+}
+function wtClose() {
+  wt.open = false;
+  wt.chgToken++; wt.diffToken++; // drop anything still in flight
+  $("wtOverlay").classList.remove("show");
+  $("wtBtn").focus();
+}
+$("wtBtn").onclick = wtOpenPanel;
+$("wtRefresh").onclick = () => wtLoadChanges();
+$("wtClose").onclick = wtClose;
+$("wtOverlay").onclick = (e) => { if (e.target.id === "wtOverlay") wtClose(); };
+document.addEventListener("keydown", (e) => {
+  if (!wt.open) return;
+  if (e.key === "Escape") { wtClose(); return; }
+  if (e.key !== "Tab") return;
+  const controls = $("wtModal").querySelectorAll('button:not([disabled]), [tabindex="0"]');
+  const first = controls[0], last = controls[controls.length - 1], focused = document.activeElement;
+  if (!$("wtModal").contains(focused) || (e.shiftKey ? focused === first : focused === last)) {
+    e.preventDefault();
+    (e.shiftKey ? last : first).focus();
+  }
+});
+
 // ================= theme =================
 $("theme").value = themeChoice;
 $("theme").onchange = (e) => {
@@ -3007,6 +3735,9 @@ async function init() {
   try {
     const info = await fetch("/api/info").then(r => r.json());
     homePath = info.home || homePath;
+    const planEnabled = info.permissionModes?.includes("plan");
+    $("mModePlan").disabled = !planEnabled;
+    $("mModeHint").textContent = planEnabled ? "Plan accepts text and workspace excerpts only" : "Plan is unavailable on this server";
     inContainer = !!info.inContainer;
     if (info.containerHost) containerHost = info.containerHost;
     if (info.version) appVersion = info.version;
@@ -3021,7 +3752,9 @@ async function init() {
     list = [await cr.json()];
   }
   for (const info of list) makeSession(info);
-  await switchTo(list[0].sid);
+  let savedSid;
+  try { savedSid = sessionStorage.getItem(ACTIVE_SESSION_KEY); } catch {}
+  await switchTo(sessions.has(savedSid) ? savedSid : list[0].sid);
   loadModels();
   input.focus();
 }

@@ -41,6 +41,9 @@ build-image:
   script:
     - docker build --pull --build-arg VERSION=$CI_COMMIT_SHORT_SHA -t $IMAGE .
     - docker run --rm --entrypoint pi $IMAGE --version
+    # Check the exact Pi version in the image against isolated, loopback fixtures.
+    - docker run --rm -i --entrypoint node $IMAGE --input-type=module < test/permissions-spike.mjs
+    - docker run --rm -i -e PI_PIPER_TEST_SERVER=/app/server.mjs --entrypoint node $IMAGE --input-type=module < test/plan-real.mjs
     # no npm in the image; pnpm (a native binary) installs pi's packages instead
     - docker run --rm --entrypoint sh $IMAGE -c '! command -v npm && ! command -v npx && pnpm --version'
     - |

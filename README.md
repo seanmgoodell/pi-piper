@@ -356,6 +356,51 @@ The image's `HEALTHCHECK` calls `/healthz`.
   with the file's contents (≤1MB, text only; files inside an open session's folder).
 - **Enter** sends, **Shift+Enter** newline, **Esc** aborts the current run.
 
+### Sessions dashboard and reconnect
+Open **Sessions** to see the current tabs grouped by workspace and jump to a
+running session or one waiting for input. The active tab survives a browser
+refresh. When the connection drops, the browser reloads the transcript from
+Pi and restores live unanswered dialogs. Text that was still streaming when
+it disconnected may not appear until that message finishes.
+
+If pi-piper restarts during work, the session keeps its ID and resumes the
+conversation file, if available. **Interrupted** means the previous work did
+not finish: pi-piper does not repeat commands or approval responses.
+
+### Review the working tree
+Open **Changes** to inspect staged, unstaged, and untracked files in the active
+session’s Git workspace. Select a tracked file to see its unified diff and copy
+its patch, or select a new file for a text preview. Use **Refresh** to check for
+new changes. Binary and large files may be shown as summaries.
+
+The panel is read-only. It shows current working-tree changes, including edits
+that were present before the session started. If a session is opened in a Git
+subdirectory, only that subdirectory’s changes are shown.
+
+### Inspect session context and attach workspace files
+Open **Context** to see the workspace, selected model, and the skill commands Pi
+reports as available. After Pi starts a model turn, the panel also shows the
+base instruction file paths reported for that turn, not their contents or the
+final prompt sent to the model.
+
+The panel shows user and project MCP file entries separately from the MCP tool
+names registered in the running Pi process. A file entry does not mean Pi loaded
+it, and a selected tool is not a permission decision. The panel doesn't connect
+to servers, probe live connection status, or manage MCP configuration or credentials.
+
+To attach an excerpt, enter a workspace-relative path and, optionally, both
+one-based inclusive line numbers. Select **Preview**, then **Attach to composer**.
+The attachment stays with that tab and is only shared when you send a message.
+Previews are UTF-8 text only, capped at 100 KiB, with line ranges scanned within
+the first 1 MiB of a file. Symlinks and Git metadata are not previewed.
+
+### Plan sessions
+Trusted sessions behave as before. An administrator can opt into **Plan**, a
+separate chat-only session with no model tools, shell, slash commands, images,
+extensions, or MCP. It can use text you explicitly attach, and it is not an OS
+sandbox or a restriction on other tabs. **Ask** is not available. See the
+[configuration and enforcement details](docs/permission-modes.md).
+
 ### Slash menu
 Type `/` to see available commands (pi built-ins, prompt templates, skills,
 extension commands). `↑↓` to navigate, `Tab`/`Enter` to select.
@@ -429,21 +474,28 @@ finishes or pi exits (`PI_GUI_NOTIFY=0` off). Not available on Windows.
 | `GET /` | the UI (index.html) |
 | `GET /healthz` | liveness probe: `{ ok, version, sessions }` (the `Host` check still applies) |
 | `GET /api/info` | `{ sessions, maxSessions, home, version }` |
-| `GET /api/sessions` | list sessions `{sid, cwd, name, running, pid}` |
-| `POST /api/sessions` `{cwd?, name?}` | create a session (409 at the limit) |
+| `GET /api/sessions` | list sessions, including `permissionMode` (`trusted`) |
+| `POST /api/sessions` `{cwd?, name?, permissionMode?}` | create a session (409 at the limit) |
 | `POST /api/close` `{sid}` | kill a session |
-| `POST /api/restart` `{sid?, cwd?}` | restart a session's pi (optionally new cwd) |
-| `GET /api/events?sid=X` | SSE stream of all records for that session |
+| `POST /api/restart` `{sid?, cwd?, permissionMode?}` | restart a session's pi (optionally new cwd) |
+| `GET /api/events?sid=X` | SSE stream for that session, beginning with current status and pending dialogs |
 | `POST /api/command` `{sid, command, timeoutMs?}` | forward one RPC command |
 | `GET /api/dirs?path=...` | directory listing for the picker |
 | `GET /api/file?path=...` | file preview for the peek drawer (≤1MB, first 800 lines; 403 outside the sessions' folders) |
 | `GET /api/download?path=...` | raw full-file transfer (Export HTML; same folder rule) |
+| `GET /api/changes?sid=...` | list staged, unstaged and untracked files in the session workspace |
+| `GET /api/context?sid=...` | workspace, model, skill, instruction-path and MCP metadata |
+| `GET /api/context/file?sid=...&path=...&start=...&end=...` | bounded workspace text preview; omit both line parameters for the whole file |
+| `GET /api/changes/diff?sid=...&area=...&path=...` | unified diff for a tracked file or text preview for an untracked file |
 | `POST /api/backup/export` `{includeAuth?}` | download a versioned setup backup; logins excluded by default |
 | `POST /api/backup/restore?includeAuth=1` | merge a setup backup JSON body; omit the query flag to skip saved logins |
 
 Browser requests to `/api/*` must be same-origin (`Origin` / `Sec-Fetch-Site`
 are checked) and every `POST` must be `Content-Type: application/json`.
 Non-browser clients such as `curl` send neither header and are unaffected.
+`/api/info` lists enabled `permissionModes`. `trusted` is the default. `plan`
+must be configured on the server and requested at creation; restart never
+changes a session’s mode. Unsupported requests are rejected with 400.
 
 ## Tests
 
@@ -460,7 +512,14 @@ every colour — without any LLM calls.
 
 CI runs the suite on every push, then builds the container image and checks
 it: pi and pnpm run, a session starts, the health check passes, a pi package
-installs, and a Trivy scan finds no critical vulnerability.
+installs, and a Trivy scan finds no critical vulnerability. GitLab also runs
+`test/permissions-spike.mjs` and `test/plan-real.mjs` against the installed Pi,
+using temporary homes and loopback fixtures instead of real providers. Run both
+with `npm run test:permissions` or invoke the scripts directly with Node.
+The optional `test/browser-walkthrough.mjs` uses an independently installed
+Playwright and Chromium to exercise all four panels in a browser. Set
+`PLAYWRIGHT_MODULE` to Playwright’s `index.mjs` if it’s installed outside this
+checkout, or `BROWSER_CHROME` to use a system Chromium.
 
 For a deeper acceptance pass against the real `pi` binary (costs a few LLM
 calls):
