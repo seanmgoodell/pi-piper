@@ -2145,13 +2145,36 @@ function endStream() {
 // Dialog methods (select / confirm / input / editor) wait for an extension_ui_response
 // carrying `value`, `confirmed` or `cancelled`. The others are fire-and-forget.
 const DIALOG_METHODS = new Set(["select", "confirm", "input", "editor"]);
+function mcpOAuthNotice(message) {
+  const match = /^Sign in to MCP server "([\w-]+)" in your browser:\n(\S+)$/.exec(message || "");
+  if (!match) return null;
+  let url;
+  try { url = new URL(match[2]); } catch { return null; }
+  if (url.protocol !== "https:" || url.username || url.password) return null;
+  return { server: match[1], url: url.href };
+}
+function mcpCallbackServer(req) {
+  return req.method === "input" && /^Waiting for sign-in to "([\w-]+)"\./.exec(req.title || "")?.[1] || null;
+}
+function clearMcpDialog(d) {
+  d.querySelector("[data-mcp-auth]")?.remove();
+  const field = d.querySelector("[data-mcp-callback]");
+  if (field) { field.value = ""; field.disabled = true; }
+}
 function onExtUi(sess, req, fromSnapshot = false) {
   const isActive = sess.sid === activeSid;
   const label = sess.name || baseName(sess.cwd);
   switch (req.method) {
-    case "notify":
-      toast((isActive ? "" : label + ": ") + (req.message || ""), req.notifyType === "error" ? "error" : req.notifyType === "warning" ? "warn" : "");
+    case "notify": {
+      const auth = mcpOAuthNotice(req.message);
+      if (auth) {
+        sess.mcpOAuthNotice = { ...auth, expires: Date.now() + 60_000 };
+        toast((isActive ? "" : label + ": ") + `Open the sign-in link in the ${auth.server} dialog.`);
+      } else {
+        toast((isActive ? "" : label + ": ") + (req.message || ""), req.notifyType === "error" ? "error" : req.notifyType === "warning" ? "warn" : "");
+      }
       return;
+    }
     case "setStatus":
       if (req.statusText == null) sess.extStatus.delete(req.statusKey); else sess.extStatus.set(req.statusKey, String(req.statusText));
       if (isActive) renderExtUi();
@@ -2170,6 +2193,12 @@ function onExtUi(sess, req, fromSnapshot = false) {
       return;
   }
   if (!DIALOG_METHODS.has(req.method) || sess.pendingDialogs.some((x) => x.id === req.id)) return;
+  const server = mcpCallbackServer(req);
+  if (server && sess.mcpOAuthNotice?.server === server) {
+    const auth = sess.mcpOAuthNotice;
+    delete sess.mcpOAuthNotice;
+    if (auth.expires >= Date.now()) req.mcpAuthUrl = auth.url;
+  }
   sess.pendingDialogs.push(req);
   if (isActive) { if (!sess.loadingChat) buildDialog(req, sess); }
   else if (!fromSnapshot) toast(`${label} is waiting for your answer`, "warn");
@@ -2179,8 +2208,10 @@ function closeSessionDialog(sess, id, reason) {
   const req = sess.pendingDialogs.find((x) => x.id === id);
   if (!req) return;
   sess.pendingDialogs = sess.pendingDialogs.filter((x) => x !== req);
+  delete req.mcpAuthUrl;
   const d = req.el;
   if (d?.isConnected && !d.classList.contains("answered")) {
+    clearMcpDialog(d);
     d.classList.add("answered");
     const a = document.createElement("div"); a.className = "answer"; a.textContent = "→ " + (reason || "no longer pending");
     d.appendChild(a);
@@ -2205,6 +2236,7 @@ function buildDialog(req, sess) {
   const d = document.createElement("div");
   d.className = "dialog";
   req.el = d;
+  const callbackServer = mcpCallbackServer(req);
   if (req.method === "confirm" && req.title && req.message) {
     const t = document.createElement("div"); t.className = "q"; t.textContent = req.title;
     const m = document.createElement("div"); m.className = "m"; m.textContent = req.message;
@@ -2213,9 +2245,20 @@ function buildDialog(req, sess) {
     const q = document.createElement("div"); q.className = "q"; q.textContent = req.title || req.message || "Extension question";
     d.appendChild(q);
   }
+  if (callbackServer && req.mcpAuthUrl) {
+    const link = document.createElement("a");
+    link.dataset.mcpAuth = "";
+    link.href = req.mcpAuthUrl;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = `Open ${callbackServer} sign-in in your browser`;
+    d.appendChild(link);
+  }
   const answer = (payload, shown) => {
     if (d.classList.contains("answered")) return;
     sess.pendingDialogs = sess.pendingDialogs.filter((x) => x !== req);
+    delete req.mcpAuthUrl;
+    clearMcpDialog(d);
     d.classList.add("answered");
     const a = document.createElement("div"); a.className = "answer"; a.textContent = "→ " + shown;
     d.appendChild(a);
@@ -2243,8 +2286,9 @@ function buildDialog(req, sess) {
     // input (single line) or editor (multi-line, optional prefill)
     const field = document.createElement(req.method === "editor" ? "textarea" : "input");
     if (req.method === "editor") { field.rows = 6; field.value = req.prefill || ""; }
-    else { field.type = "text"; field.placeholder = req.placeholder || ""; }
-    const submit = () => answer({ value: field.value }, field.value || "(empty)");
+    else { field.type = callbackServer ? "password" : "text"; field.placeholder = req.placeholder || ""; }
+    if (callbackServer) { field.dataset.mcpCallback = ""; field.autocomplete = "off"; }
+    const submit = () => answer({ value: field.value }, callbackServer ? "callback submitted" : field.value || "(empty)");
     field.addEventListener("keydown", (e) => {
       e.stopPropagation(); // keep Enter/Esc away from the main composer
       if (e.key === "Enter" && (req.method === "input" ? !e.shiftKey : (e.metaKey || e.ctrlKey))) { e.preventDefault(); submit(); }

@@ -765,6 +765,39 @@ async function main() {
   }).filter(Boolean);
   check("index.html: every inline <script> passes node --check", scripts.length >= 2 && !bad.length, bad.join("\n") || `found ${scripts.length}`);
 
+  // Exercise the OAuth notification/dialog path using synthetic URLs only.
+  const oauthSource = html.slice(html.indexOf("const DIALOG_METHODS ="), html.indexOf("// ================= banner"));
+  const callbacks = [], notifications = [];
+  function oauthElement(tag) {
+    const classes = new Set();
+    const el = { tag, children: [], dataset: {}, classList: classes, addEventListener() {}, focus() {},
+      append(...children) { children.forEach(child => this.appendChild(child)); },
+      appendChild(child) { this.children.push(child); child.parent = this; child.isConnected = true; },
+      remove() { this.parent.children = this.parent.children.filter(child => child !== this); this.isConnected = false; },
+      querySelector(selector) { return this.children.find(child => Object.hasOwn(child.dataset, selector === "[data-mcp-auth]" ? "mcpAuth" : "mcpCallback")); },
+    };
+    classes.contains = classes.has.bind(classes);
+    return el;
+  }
+  const oauthChat = oauthElement("main");
+  const makeOauth = new Function("document", "chat", "send", "toast", `
+    const activeSid = "auth-session";
+    function killEmptyState() {} function renderTabs() {} function updateTitle() {} function scrollToBottom() {} function baseName() { return "Test"; }
+    ${oauthSource}
+    return { onExtUi, mcpOAuthNotice };`);
+  const oauth = makeOauth({createElement:oauthElement}, oauthChat, async payload => { callbacks.push(payload); return {success:true}; }, text => notifications.push(text));
+  const authSession = {sid:"auth-session", name:"Test", pendingDialogs:[]};
+  const authUrl = "https://gitlab.example/oauth/authorize?state=sample";
+  const authMessage = url => `Sign in to MCP server "test-gitlab" in your browser:\n${url}`;
+  oauth.onExtUi(authSession,{method:"notify", message:authMessage(authUrl)});
+  oauth.onExtUi(authSession,{method:"input", id:"oauth-test", title:'Waiting for sign-in to "test-gitlab". Paste the callback.'});
+  const authDialog = oauthChat.children[0], authLink = authDialog.querySelector("[data-mcp-auth]"), callback = authDialog.querySelector("[data-mcp-callback]");
+  check("MCP OAuth UI: HTTPS sign-in link is kept in its dialog rather than a temporary toast", authLink?.href === authUrl && authLink.rel === "noopener noreferrer" && !notifications.some(text=>text.includes(authUrl)) && !oauth.mcpOAuthNotice(authMessage("javascript:alert(1)")));
+  const fakeCallback = "http://127.0.0.1:1234/callback?code=fake-test";
+  callback.value = fakeCallback;
+  authDialog.children.find(child=>child.className === "opts").children[0].onclick();
+  check("MCP OAuth UI: forwards callback only to the RPC dialog, masks and removes it in the UI", callbacks[0]?.value === fakeCallback && callback.type === "password" && callback.value === "" && !authLink.isConnected && authDialog.children.some(child=>child.textContent === "→ callback submitted"));
+
   // Exercise the actual UI request logic with delayed responses, without a browser dependency.
   const panelSource = html.slice(html.indexOf("const WT_AREAS ="), html.indexOf("// ================= theme ================="));
   const elements = new Map();
