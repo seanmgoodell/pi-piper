@@ -533,12 +533,23 @@ history, stats, steering modes, export_html (full-file download), a restart with
 conversation continuity + memory check, and a vision model round-trip.
 
 ## Releasing
-The version shown in the UI (bottom right) comes from `package.json`. Bump it
-there, commit, then tag the same version:
+The version shown in the UI (bottom right) comes from `package.json`. A green
+application pipeline does not deploy the homelab stack. A release has two
+GitLab reviews and an operator-controlled tag:
 
-```sh
-git tag -a v0.4.0 -m "pi-piper v0.4.0" && git push gitlab refs/tags/v0.4.0
-```
+1. Open a release merge request in this repository with the `package.json`
+   version bump and a summary of the included changes. Review and merge it
+   after CI passes.
+2. Once the merged `main` pipeline is green, the release operator creates the
+   matching `v<version>` tag on that exact tested commit in GitLab. Do not tag
+   the review branch or write directly to the GitHub mirror.
+3. In [`pi-piper-deploy`](https://gitlab.seanlab.us/sgoodell/pi-piper-deploy),
+   open a deployment merge request setting the matching source ref and image
+   tag. Run its manual `build` job and confirm Harbor serves the scanned
+   image before reviewing and merging the deployment MR.
+4. Watch `portainer-redeploy` on the deployment repository's `main` pipeline.
+   Check the stack's running image and version in `/healthz` or the UI, and
+   smoke-test the changed behavior before calling the release live.
 
 ## Notes
 - Local-first: binds `127.0.0.1` by default, rejects `Host` headers that are
