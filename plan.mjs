@@ -5,7 +5,10 @@ import { lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, w
 import { isAbsolute, join, resolve, delimiter } from "node:path";
 import { tmpdir } from "node:os";
 
-const PINNED_PI = "1.10.0";
+import manifest from "./package.json" with { type: "json" };
+
+// Container builds verify their bundled version; source installs use the reviewed baseline.
+const VERIFIED_PI = manifest.planPiVersion ?? "1.10.0";
 const STRIPPED = ["--mode", "rpc", "--offline", "--no-approve", "--no-tools", "--no-extensions", "--no-mcp",
   "--no-skills", "--no-prompt-templates", "--no-context-files", "--no-themes"];
 const SAFE_TYPES = new Set(["get_state", "get_commands", "get_messages", "get_session_stats", "get_available_models", "abort", "clear_queue", "abort_retry"]);
@@ -46,7 +49,7 @@ export function checkPlanPi(piBin) {
   try {
     const version = execFileSync(piBin, ["--version"], { cwd: dir, env: childEnv(dir, dir),
       timeout: 3500, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], maxBuffer: 8192 }).trim();
-    return version === PINNED_PI;
+    return version === VERIFIED_PI;
   } catch { return false; }
   finally { rmSync(dir, { recursive: true, force: true }); }
 }
@@ -59,7 +62,7 @@ function privateDir(path) {
 }
 
 export function planLaunch(config, piBin, stateDir, sid) {
-  if (!config || !checkPlanPi(piBin)) throw new Error(`Plan unavailable (requires configured Pi ${PINNED_PI})`);
+  if (!config || !checkPlanPi(piBin)) throw new Error(`Plan unavailable (requires configured Pi ${VERIFIED_PI})`);
   if (typeof sid !== "string" || !UUID.test(sid)) throw new Error("Invalid Plan session ID");
   mkdirSync(stateDir, { recursive: true, mode: 0o700 });
   const parent = privateDir(join(realpathSync(stateDir), "plan-sessions"));

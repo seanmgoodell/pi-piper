@@ -248,13 +248,14 @@ Set these in the environment of `node server.mjs` (or in the container):
 
 Pre-built multi-arch images (`linux/amd64`, `linux/arm64`) are published to
 `ghcr.io/seanmgoodell/pi-piper` on every release tag, or you can build locally
-(pi is installed from npm at a pinned version; override it with
-`--build-arg PI_VERSION=<version>`):
+using npm’s `latest` Pi release. Use `--no-cache` to refresh Pi on a local rebuild.
+Running containers keep their bundled Pi until you redeploy a newly built image.
+For a rollback build, you can pass `--build-arg PI_VERSION=<version>`.
 
 ```sh
 docker pull ghcr.io/seanmgoodell/pi-piper:latest
 # or build locally:
-docker build -t pi-piper .
+docker build --no-cache -t pi-piper .
 ```
 
 The image is based on `node:26-alpine`, with bash and the GNU core tools

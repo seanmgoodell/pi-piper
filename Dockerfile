@@ -1,7 +1,6 @@
 # pi-piper: web GUI for the pi coding agent, packaged with pi itself.
 #
-#   docker build -t pi-piper .
-#   docker build --build-arg PI_VERSION=<version> -t pi-piper .
+#   docker build --no-cache -t pi-piper .
 #
 # pi-piper has no authentication. Run the container behind a reverse proxy that
 # authenticates; see "Run in a container" in the README.
@@ -12,8 +11,8 @@
 # serve images with critical CVEs.
 FROM node:26-alpine
 
-# pi release baked into the image; bump it to update pi
-ARG PI_VERSION=1.10.0
+# Resolve npm's latest release on each fresh build.
+ARG PI_VERSION=latest
 # pnpm stands in for npm at run time (see below)
 ARG PNPM_VERSION=12.30.1
 # pi-piper release, recorded in the OCI labels
@@ -41,6 +40,8 @@ RUN apk upgrade --no-cache \
 # agent for JavaScript projects. pnpm is a native binary: of all the install
 # scripts, only its own runs, to put that binary in place of the placeholder
 # bins (Node's spawn() can't run the shebang-less placeholder: ENOEXEC).
+# CI changes this per build so Docker cannot reuse an old latest resolution.
+ARG PI_REFRESH
 RUN npm install -g --ignore-scripts \
       @earendil-works/pi-coding-agent@${PI_VERSION} pnpm@${PNPM_VERSION} \
  && node /usr/local/lib/node_modules/pnpm/install.js \
@@ -68,7 +69,11 @@ ENV HOME=/home/pi \
     PI_GUI_NOTIFY=0 \
     PI_GUI_STATE_DIR=/home/pi/.local/state/pi-piper
 
+# Record the exact runtime for Plan. Only ship it if both isolation tests pass.
+RUN node -e 'const p = require("./package.json"); p.planPiVersion = require("/usr/local/lib/node_modules/@earendil-works/pi-coding-agent/package.json").version; require("node:fs").writeFileSync("package.json", JSON.stringify(p))'
 USER pi
+RUN --mount=type=bind,source=test,target=/app/test \
+    node test/permissions-spike.mjs && node test/plan-real.mjs
 WORKDIR /workspace
 EXPOSE 4747
 

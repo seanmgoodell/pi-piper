@@ -374,7 +374,7 @@ async function main() {
   {
     const dir = join(tmp, "moved");
     mkdirSync(dir);
-    for (const file of ["server.mjs", "backup.mjs", "changes.mjs", "workspace-context.mjs", "context-extension.mjs", "plan.mjs"]) writeFileSync(join(dir, file), readFileSync(join(ROOT, file))); // no index.html
+    for (const file of ["package.json", "server.mjs", "backup.mjs", "changes.mjs", "workspace-context.mjs", "context-extension.mjs", "plan.mjs"]) writeFileSync(join(dir, file), readFileSync(join(ROOT, file))); // no index.html
     const port2 = PORT + 1;
     const s2 = spawn("node", [join(dir, "server.mjs")], { env: { ...serverEnv(), PI_GUI_PORT: String(port2), PI_GUI_STATE_DIR: join(tmp, "state2") }, stdio: "ignore" });
     const get2 = () => new Promise((res_) => {

@@ -11,3 +11,8 @@
 !index.html
 !assets
 !docker
+# Build-only loopback verification fixtures
+!test
+test/*
+!test/permissions-spike.mjs
+!test/plan-real.mjs
