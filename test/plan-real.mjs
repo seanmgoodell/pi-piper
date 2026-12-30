@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Real bridge and Pi, localhost fixtures only. Optionally set PI_BIN (Pi 1.10.0).
+// Real bridge and Pi, localhost fixtures only. Optionally set PI_BIN to the runtime under test.
 import assert from "node:assert/strict";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
@@ -215,8 +215,7 @@ function launchMarker(label) {
 
 try {
   for (const path of [home, state, join(agent, "extensions"), join(cwd, ".pi", "extensions")]) mkdirSync(path, { recursive: true });
-  assert.equal(execFileSync(piBin, ["--version"], { cwd, env, encoding: "utf8", timeout: 10000,
-    stdio: ["ignore", "pipe", "ignore"] }).trim(), "1.10.0", "The Plan E2E requires installed Pi 1.10.0 exactly");
+  // The bridge checks the verified version before it can start a Plan session.
   base.port = String(await listen(model, 0, "127.0.0.1"));
   writeFileSync(join(agent, "models.json"), JSON.stringify({ providers: { [provider]: {
     baseUrl: base.href, apiKey: fixtureKey, api: "openai-completions", models: [{ id: modelId }],

@@ -73,7 +73,7 @@ const PLAN_CONFIG = (() => {
   catch (err) { console.warn(`pi-piper: ${err.message}`); return null; }
 })();
 const PLAN_ENABLED = !!PLAN_CONFIG && checkPlanPi(PI_BIN);
-if (PLAN_CONFIG && !PLAN_ENABLED) console.warn("pi-piper: Plan unavailable: Pi 1.10.0 could not be verified");
+if (PLAN_CONFIG && !PLAN_ENABLED) console.warn("pi-piper: Plan unavailable: Pi does not match the verified runtime or could not be started");
 const MAX_SESSIONS = (() => {
   const n = Number(process.env.PI_GUI_MAX_SESSIONS ?? 5);
   return Number.isInteger(n) && n >= 1 && n <= 50 ? n : 5;

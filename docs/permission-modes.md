@@ -4,7 +4,7 @@
 
 ## Enable Plan
 
-The server needs the verified Pi version (currently **1.10.0**) and a dedicated OpenAI-compatible Chat Completions endpoint. Set these on the **server**, not through the browser’s Trusted provider settings:
+The server needs the verified Pi version (the bundled release in Docker, **1.10.0** for source installs) and a dedicated OpenAI-compatible Chat Completions endpoint. Set these on the **server**, not through the browser’s Trusted provider settings:
 
 ```sh
 export PI_GUI_PLAN_BASE_URL=http://127.0.0.1:11434/v1
@@ -28,6 +28,6 @@ Open the project picker and select **Plan — chat only** when creating a tab. Y
 | Restart and reconnect | Child and server restart keep Plan, restore completed history, and do not replay an interrupted turn. Restart can’t move a Plan workspace or change its mode. Trusted provider updates don’t restart Plan children. |
 | Ask | Still gated: approval must suspend the actual effect where it executes and bind the answer to the session, operation, and arguments. Denial, expiry, restart, and repeated answers must not run the effect. |
 
-Run `node test/permissions-spike.mjs` for the upstream startup checks and `node test/plan-real.mjs` for the full real-Pi bridge test. Both use temporary homes, a loopback model, and test-only resources; neither needs a real provider credential. The GitLab image job runs both against the installed Pi. Re-verify the runtime and update the pinned version before enabling Plan for a new Pi release.
+Run `node test/permissions-spike.mjs` for the upstream startup checks and `node test/plan-real.mjs` for the full real-Pi bridge test. Both use temporary homes, a loopback model, and test-only resources; neither needs a real provider credential. Docker builds record the installed Pi version and run both tests before producing an image. A failed check blocks the build. Source installs retain the reviewed baseline in `plan.mjs`.
 
 The startup proof alone isn’t enough: in Pi 1.10.0, the direct `bash` RPC calls `executeBash` independently of the model tool inventory, resource discovery still resolves packages, and provider configuration can refer to shell commands. The separate runtime **and** the server’s allowlist are both required.
